@@ -1,0 +1,4 @@
+ai-pm-learning-map
+人工确认 2026-12-08（用户在本机走完五个页面后回复「可以」，同时提出 UI 需重做——UI 属后续增量，不影响本层判据）
+证据：node --test → 81 通过 / 0 失败（pass ≥ 60）；构建即启动 node apps/api/server.mjs 无错
+完整记录：docs/evidence/acceptance.txt（22 项通过 / 0 失败 / 0 跳过）；缺陷与复核见 docs/defect-log.md

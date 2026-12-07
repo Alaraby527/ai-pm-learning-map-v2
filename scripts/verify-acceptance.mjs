@@ -1,0 +1,194 @@
+#!/usr/bin/env node
+/**
+ * 三层验收的可复现脚本。三层分别对应：
+ *   1. state  —— 测试与构建
+ *   2. content —— 真实数据 + 对账（DB / API / GitHub 真实值）
+ *   3. page    —— 真实前端路径（服务端渲染 + 浏览器执行后的 DOM）
+ *
+ * 用法：先启动服务（node apps/api/server.mjs），再 node scripts/verify-acceptance.mjs [baseUrl]
+ * 任何一层不通过就以非 0 退出。
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb } from '../apps/api/db.mjs';
+
+const BASE = process.argv[2] ?? 'http://127.0.0.1:4317';
+const DB_PATH = fileURLToPath(new URL('../data/app.db', import.meta.url));
+const results = [];
+let failed = 0;
+let skipped = 0;
+
+const BROWSERS = [
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+];
+
+/** 用无头浏览器取「执行完 JS 之后」的 DOM；没有可用浏览器时返回 null。 */
+function browserDom(path) {
+  const bin = BROWSERS.find((b) => existsSync(b));
+  if (!bin) return null;
+  const profile = mkdtempSync(join(tmpdir(), 'acceptance-'));
+  try {
+    return execFileSync(
+      bin,
+      ['--headless=new', '--no-sandbox', '--disable-gpu', `--user-data-dir=${profile}`, '--virtual-time-budget=6000', `--dump-dom`, BASE + path],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000 }
+    );
+  } catch {
+    return null;
+  }
+}
+
+function check(layer, name, ok, detail = '') {
+  results.push({ layer, name, ok, detail });
+  if (!ok) failed += 1;
+}
+
+const get = async (path) => {
+  const res = await fetch(BASE + path);
+  const ct = res.headers.get('content-type') ?? '';
+  return { status: res.status, body: ct.includes('json') ? await res.json() : await res.text() };
+};
+
+// ── 第 1 层：测试 ──────────────────────────────────────────────
+function layerState() {
+  let out = '';
+  let ok = true;
+  try {
+    out = execFileSync('node', ['--test'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (err) {
+    ok = false;
+    out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+  }
+  const pass = Number(out.match(/^# pass (\d+)$/m)?.[1] ?? 0);
+  const fail = Number(out.match(/^# fail (\d+)$/m)?.[1] ?? 0);
+  check('state', 'node --test 全部通过', ok && fail === 0, `pass=${pass} fail=${fail}`);
+  check('state', '测试数量 ≥ 60', pass >= 60, `pass=${pass}`);
+}
+
+// ── 第 2 层：真实数据与对账 ────────────────────────────────────
+async function layerContent() {
+  const db = openDb(DB_PATH);
+  const rows = (sql) => db.prepare(sql).get().c;
+
+  const dbNodes = rows('SELECT COUNT(*) c FROM nodes');
+  const dbRes = rows('SELECT COUNT(*) c FROM resources');
+  const synced = db.prepare('SELECT COUNT(*) c FROM resources WHERE synced_at IS NOT NULL').get().c;
+  check('content', '数据库有 ≥40 个节点', dbNodes >= 40, `nodes=${dbNodes}`);
+  check('content', '数据库有 ≥20 个资源', dbRes >= 20, `resources=${dbRes}`);
+  check('content', '每个资源都有 GitHub 同步时间戳', synced === dbRes, `${synced}/${dbRes}`);
+
+  const map = await get('/api/map?track=career');
+  check('content', '/api/map 节点数 == 数据库', map.body.stats.nodeCount === dbNodes, `${map.body.stats.nodeCount} vs ${dbNodes}`);
+  check('content', '/api/map 资源数 == 数据库', map.body.stats.resourceCount === dbRes, `${map.body.stats.resourceCount} vs ${dbRes}`);
+
+  const plan = await get('/api/plan?hours=1.5&track=career');
+  const coreNodes = db.prepare("SELECT COUNT(*) c FROM nodes WHERE depth='core'").get().c;
+  check('content', '计划覆盖全部必学节点', plan.body.nodeCount === coreNodes, `${plan.body.nodeCount} vs ${coreNodes}`);
+  check('content', '每天不超过容量（单节点独占一天例外，AC-5）', plan.body.days.every((d) => d.totalMinutes <= plan.body.capacity || d.nodes.length === 1), '');
+
+  // AC-5 的前置顺序：这里刻意不复用 validatePlanPayload —— 用同一份代码去校验它自己产出的东西，
+  // 两边一起错也看不出来。所以独立算一遍位置（天优先，天内按出现次序）。
+  const positions = new Map();
+  for (const d of plan.body.days) d.nodes.forEach((n, i) => positions.set(n.id, d.day * 100 + i));
+  const orderViolations = [];
+  for (const d of plan.body.days) {
+    for (const n of d.nodes) {
+      for (const p of n.prereqs ?? []) {
+        if (positions.has(p) && positions.get(p) >= positions.get(n.id)) orderViolations.push(`${d.day} 天的 ${n.id} 前置 ${p} 排在它之后`);
+      }
+    }
+  }
+  check('content', '每天节点的前置都出现在此前（AC-5）', orderViolations.length === 0, orderViolations.slice(0, 3).join('；'));
+
+  // 抽查一个仓库：拿 API 里的 star 和 GitHub 当前值比，允许 10% 偏差（可能刚有人 star）
+  const sample = db.prepare("SELECT full_name, stars FROM resources WHERE full_name='archlizheng/AIPM-Wiki'").get();
+  try {
+    const r = await fetch(`https://api.github.com/repos/${sample.full_name}`, {
+      headers: { 'user-agent': 'ai-pm-learning-map', accept: 'application/vnd.github+json' },
+    });
+    const live = await r.json();
+    const drift = Math.abs(live.stargazers_count - sample.stars) / Math.max(live.stargazers_count, 1);
+    check('content', '抽样仓库 star 与 GitHub 实时值一致', drift < 0.1, `${sample.full_name} db=${sample.stars} live=${live.stargazers_count}`);
+  } catch {
+    check('content', '抽样仓库 star 与 GitHub 实时值一致', false, 'GitHub 请求失败（可能限流）');
+  }
+}
+
+// ── 第 3 层：真实前端路径 ──────────────────────────────────────
+async function layerPage() {
+  const db = openDb(DB_PATH);
+  const dbNodes = db.prepare('SELECT COUNT(*) c FROM nodes').get().c;
+  const dbRes = db.prepare('SELECT COUNT(*) c FROM resources').get().c;
+  const api = await get('/api/map?track=career');
+
+  const html = (await get('/')).body;
+  const grab = (id) => {
+    const m = html.match(new RegExp(`id="${id}">([^<]+)<`));
+    return m ? Number(m[1].trim()) : NaN;
+  };
+  check('page', '首页服务端渲染节点数 == API == DB', grab('s-nodes') === api.body.stats.nodeCount && grab('s-nodes') === dbNodes, `html=${grab('s-nodes')} api=${api.body.stats.nodeCount} db=${dbNodes}`);
+  check('page', '首页服务端渲染资源数 == API == DB', grab('s-res') === api.body.stats.resourceCount && grab('s-res') === dbRes, `html=${grab('s-res')} api=${api.body.stats.resourceCount} db=${dbRes}`);
+  check('page', '首页无未替换占位符', !html.includes('{{'), '');
+
+  // 首屏第一张卡：API 的第一个节点必须出现在浏览器执行后的 DOM 里
+  const firstNode = api.body.layers[0].nodes[0];
+  const dom = browserDom('/');
+  if (!dom) {
+    skipped += 1;
+    results.push({ layer: 'page', name: '首屏第一张卡来自同一个 API', skipped: true, detail: '本机没有可用无头浏览器' });
+  } else {
+    const cardCount = (dom.match(/class="node[\s"]/g) ?? []).length;
+    const layerCount = (dom.match(/class="layer"/g) ?? []).length;
+    check('page', '首屏第一张卡来自同一个 API', dom.includes(firstNode.title), firstNode.title);
+    check('page', '浏览器渲染出 5 个层且节点数 == DB', layerCount === 5 && cardCount === dbNodes, `layers=${layerCount} cards=${cardCount}`);
+  }
+
+  // AC-5 的第三条：计划页必须解释「为什么比公式算出来的多几天」
+  const planDom = browserDom('/plan.html');
+  if (!planDom) {
+    skipped += 1;
+    results.push({ layer: 'page', name: '计划页说明了为什么天数多于总时长÷每日时长', skipped: true, detail: '本机没有可用无头浏览器' });
+  } else {
+    check('page', '计划页说明了为什么天数多于总时长÷每日时长', planDom.includes('容量装不满'), '');
+  }
+
+  for (const path of ['/plan.html', '/node.html?id=a-rag', '/candidates.html', '/contracts.js', '/style.css']) {
+    const r = await get(path);
+    check('page', `${path} 可访问`, r.status === 200, `HTTP ${r.status}`);
+  }
+}
+
+// ── 输出 ───────────────────────────────────────────────────────
+function report() {
+  const line = '─'.repeat(96);
+  console.log(line);
+  console.log('三层验收 · AI 产品经理学习地图');
+  console.log(line);
+  let current = '';
+  for (const r of results) {
+    if (r.layer !== current) {
+      current = r.layer;
+      console.log(`\n[${r.layer}]`);
+    }
+    if (r.skipped) {
+      console.log(`  SKIP  ${r.name}${r.detail ? `  (${r.detail})` : ''}`);
+      continue;
+    }
+    console.log(`  ${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? `  (${r.detail})` : ''}`);
+  }
+  console.log(`\n${line}`);
+  const judged = results.length - skipped;
+  console.log(`合计 ${results.length} 项，通过 ${judged - failed} 项，失败 ${failed} 项，跳过 ${skipped} 项`);
+  console.log(line);
+  return failed === 0;
+}
+
+layerState();
+await layerContent();
+await layerPage();
+process.exit(report() ? 0 : 1);

@@ -1,0 +1,314 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createApp } from '../apps/api/server.mjs';
+import { getStats, countRows } from '../apps/api/db.mjs';
+import { validateMapPayload, validatePlanPayload } from '../packages/contracts/index.mjs';
+
+/** 起一个内存数据库的服务，端口让系统分配。 */
+async function boot() {
+  const client = {
+    repo: async (name) => ({ ok: true, data: { full_name: name, stars: 4242, pushed_at: '2026-11-20T00:00:00Z', license: 'MIT', archived: false, topics: ['llm'] } }),
+    searchRepos: async () => ({
+      ok: true,
+      data: [{ full_name: 'fresh/new-repo', stars: 8000, pushed_at: '2026-11-20T00:00:00Z', archived: false, description: 'llm agent product', topics: ['rag'] }],
+    }),
+  };
+  const app = createApp({ dbPath: ':memory:', client, log: () => {} });
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  const { port } = app.server.address();
+  const base = `http://127.0.0.1:${port}`;
+  return {
+    ...app,
+    base,
+    async get(path) {
+      const res = await fetch(base + path);
+      const ct = res.headers.get('content-type') ?? '';
+      return { status: res.status, headers: res.headers, body: ct.includes('json') ? await res.json() : await res.text() };
+    },
+    async post(path, body) {
+      const res = await fetch(base + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body ?? {}),
+      });
+      return { status: res.status, body: await res.json().catch(() => ({})) };
+    },
+    async close() {
+      app.server.close();
+      await once(app.server, 'close');
+    },
+  };
+}
+
+test('GET /api/map 通过契约校验，且数字与数据库一致', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { status, body } = await app.get('/api/map?track=career');
+  assert.equal(status, 200);
+  assert.deepEqual(validateMapPayload(body), []);
+  const rows = countRows(app.db);
+  assert.equal(body.stats.nodeCount, rows.nodes);
+  assert.equal(body.stats.resourceCount, rows.resources);
+});
+
+test('GET /api/map 三种视图返回的节点数依次递增', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const counts = [];
+  const ordinals = [];
+  for (const track of ['beginner', 'advanced', 'career']) {
+    const { body } = await app.get(`/api/map?track=${track}`);
+    counts.push(body.stats.nodeCount);
+    // 只断言 stats.nodeCount 是抓不到「统计过滤了层、列表没过滤节点」这个 bug 的：
+    // 曾经呈现出来的就是「入门视图写着 19 个必学，页面却列出 44 个节点」。
+    const listed = body.layers.reduce((sum, l) => sum + l.nodes.length, 0);
+    assert.equal(listed, body.stats.nodeCount, `${track} 视图：列出的节点数必须等于统计数`);
+    ordinals.push(body.layers.filter((l) => l.nodes.length > 0).map((l) => l.ordinal));
+  }
+  assert.ok(counts[0] < counts[1] && counts[1] < counts[2], `节点数应递增：${counts}`);
+  assert.deepEqual(ordinals, [[1, 2], [1, 2, 3, 4], [1, 2, 3, 4, 5]]);
+});
+
+test('GET /api/map 非法视图返回 400', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { status, body } = await app.get('/api/map?track=expert');
+  assert.equal(status, 400);
+  assert.ok(body.error.includes('未知视图'));
+});
+
+test('GET /api/node/:id 返回资源与依赖', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { status, body } = await app.get('/api/node/a-rag');
+  assert.equal(status, 200);
+  assert.equal(body.node.id, 'a-rag');
+  assert.ok(body.resources.length > 0);
+  assert.ok(body.resources.every((r) => r.url.startsWith('https://github.com/')));
+});
+
+test('GET /api/node/:id 不存在返回 404', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { status } = await app.get('/api/node/does-not-exist');
+  assert.equal(status, 404);
+});
+
+test('GET /api/plan 通过契约校验，不同时长天数不同', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const a = await app.get('/api/plan?hours=1&track=career');
+  const b = await app.get('/api/plan?hours=2&track=career');
+  assert.equal(a.status, 200);
+  assert.deepEqual(validatePlanPayload(a.body), []);
+  assert.deepEqual(validatePlanPayload(b.body), []);
+  assert.ok(b.body.totalDays < a.body.totalDays);
+});
+
+test('GET /api/plan 非法时长返回 400 而不是 500', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { status, body } = await app.get('/api/plan?hours=abc');
+  assert.equal(status, 400);
+  assert.ok(body.error);
+});
+
+test('POST /api/progress 写入后 map 与 plan 同步反映', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const post = await app.post('/api/progress', { nodeId: 'f-role', status: 'done' });
+  assert.equal(post.status, 200);
+  const map = await app.get('/api/map?track=career');
+  assert.equal(map.body.stats.doneCount, 1);
+  const node = map.body.layers[0].nodes.find((n) => n.id === 'f-role');
+  assert.equal(node.status, 'done');
+});
+
+test('POST /api/progress 非法状态返回 400', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { status } = await app.post('/api/progress', { nodeId: 'f-role', status: 'nope' });
+  assert.equal(status, 400);
+});
+
+test('POST /api/sync metadata 更新 star 并记录 run', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { status, body } = await app.post('/api/sync', { kind: 'metadata' });
+  assert.equal(status, 200);
+  assert.ok(body.fetched > 0);
+  const res = await app.get('/api/resources');
+  assert.ok(res.body.items.every((r) => r.stars === 4242));
+  const runs = await app.get('/api/sync');
+  assert.equal(runs.body.runs[0].kind, 'metadata');
+});
+
+test('候选必须先确认才入库（人工闸门的 API 层证据）', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const before = countRows(app.db).resources;
+
+  await app.post('/api/sync', { kind: 'discovery' });
+  const list = await app.get('/api/candidates');
+  const cand = list.body.items.find((c) => c.full_name === 'fresh/new-repo');
+  assert.ok(cand, '发现任务应产生候选');
+  assert.equal(countRows(app.db).resources, before, '仅仅发现不应入库');
+
+  const ok = await app.post(`/api/candidates/${cand.id}/confirm`);
+  assert.equal(ok.status, 200);
+  assert.equal(countRows(app.db).resources, before + 1, '确认后才入库');
+});
+
+test('拒绝候选后再确认被挡住', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  await app.post('/api/sync', { kind: 'discovery' });
+  const list = await app.get('/api/candidates');
+  const cand = list.body.items[0];
+  await app.post(`/api/candidates/${cand.id}/reject`);
+  const again = await app.post(`/api/candidates/${cand.id}/confirm`);
+  assert.equal(again.status, 400);
+});
+
+test('首页服务端渲染的数字与 /api/map、数据库三方一致', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const html = (await app.get('/')).body;
+  const stats = getStats(app.db, { maxOrdinal: 5 });
+
+  const grab = (id) => {
+    const m = html.match(new RegExp(`id="${id}">([^<]+)<`));
+    return m ? m[1].trim() : null;
+  };
+  assert.equal(Number(grab('s-nodes')), stats.nodeCount, '首页节点数应等于数据库节点数');
+  assert.equal(Number(grab('s-res')), stats.resourceCount);
+  assert.equal(Number(grab('s-done')), stats.doneCount);
+
+  const api = await app.get('/api/map?track=career');
+  assert.equal(api.body.stats.nodeCount, stats.nodeCount);
+  assert.equal(api.body.stats.resourceCount, stats.resourceCount);
+  assert.ok(!html.includes('{{'), '首页不应残留未替换的占位符');
+});
+
+test('详情页与计划页可访问且注入 boot 数据', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  for (const path of ['/node.html', '/plan.html', '/candidates.html']) {
+    const { status, body } = await app.get(path);
+    assert.equal(status, 200, `${path} 应可访问`);
+    assert.ok(body.includes('window.__BOOT__'), `${path} 应注入 boot 数据`);
+  }
+});
+
+test('契约文件对前端可访问', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { status, body } = await app.get('/contracts.js');
+  assert.equal(status, 200);
+  assert.ok(body.includes('export const LAYER_IDS'));
+});
+
+test('静态资源可访问，穿越路径被挡住', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  assert.equal((await app.get('/style.css')).status, 200);
+  assert.equal((await app.get('/index.js')).status, 200);
+  const traversal = await fetch(`${app.base}/../package.json`);
+  assert.ok([403, 404].includes(traversal.status));
+});
+
+test('未知接口返回 404 JSON', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { status, body } = await app.get('/api/nope');
+  assert.equal(status, 404);
+  assert.equal(body.error, '接口不存在');
+});
+
+test('节点 id 的百分号编码不合法返回 400 而不是 500', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  // decodeURIComponent 会对坏编码抛 URIError，之前没人接，被外层的兜底 catch 变成 500。
+  const bad = await app.get('/api/node/%zz');
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.error.includes('百分号编码'));
+  assert.equal((await app.get('/api/node/%E0%A4%A')).status, 400);
+  // 正常路径不受影响
+  assert.equal((await app.get('/api/node/a-rag')).status, 200);
+  assert.equal((await app.get('/api/node/does-not-exist')).status, 404);
+});
+
+test('请求体不是 JSON 对象时返回 400，而不是 500 或默默跑一整轮同步', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const post = (path, raw) =>
+    fetch(app.base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: raw });
+
+  // JSON.parse('null') 得到 null，读 body.nodeId 会抛 TypeError → 之前是 500
+  const nullBody = await post('/api/progress', 'null');
+  assert.equal(nullBody.status, 400);
+  assert.match((await nullBody.json()).error, /JSON 对象/);
+
+  assert.equal((await post('/api/progress', 'not-json')).status, 400);
+  assert.equal((await post('/api/progress', '123')).status, 400);
+  assert.equal((await post('/api/progress', '[]')).status, 400);
+
+  // 最危险的一种：123 被当成 {} 之后 kind 取默认值 metadata，于是启动一次真正的全量同步。
+  assert.equal((await post('/api/sync', '123')).status, 400);
+
+  // 合法对象仍然照旧
+  const ok = await post('/api/progress', JSON.stringify({ nodeId: 'a-rag', status: 'doing' }));
+  assert.equal(ok.status, 200);
+});
+
+test('启动自动同步进行中，手动触发同一类型返回 409，不会并发抓第二遍', async (t) => {
+  let repoCalls = 0;
+  const app = createApp({
+    dbPath: ':memory:',
+    client: {
+      repo: async (name) => {
+        repoCalls += 1;
+        await new Promise((r) => setTimeout(r, 5));
+        return {
+          ok: true,
+          data: { full_name: name, stars: 1, pushed_at: '2026-11-20T00:00:00Z', license: null, archived: false, topics: [] },
+        };
+      },
+      searchRepos: async () => ({ ok: true, data: [] }),
+    },
+    log: () => {},
+  });
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  // 这个用例没有走 boot()，得自己收尾；closeAllConnections 是为了让 keep-alive 的连接先断开。
+  t.after(async () => {
+    app.server.closeAllConnections?.();
+    app.server.close();
+    await once(app.server, 'close');
+  });
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const post = (kind) =>
+    fetch(base + '/api/sync', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind }) });
+
+  // 以前 syncing 是 createApp 的局部变量，而 startSyncInBackground 定义在模块级、够不到它，
+  // 于是「启动自动同步」和「手动点立即同步」会各跑一轮 metadata，每个仓库抓两遍、配额翻倍。
+  assert.deepEqual(app.startSyncInBackground(), ['metadata', 'discovery']);
+  await new Promise((r) => setTimeout(r, 30));
+  const dup = await post('metadata');
+  assert.equal(dup.status, 409);
+  assert.match((await dup.json()).error, /已有 metadata 同步任务进行中/);
+
+  // 期间 GET /api/sync 必须如实说「在同步」，否则前端不会提示
+  assert.equal((await (await fetch(base + '/api/sync')).json()).syncing, true);
+
+  // discovery 用的是另一个额度池，不该被 metadata 的锁挡住（它的搜索是假的，会很快跑完）
+  const other = await post('discovery');
+  assert.ok([200, 409].includes(other.status));
+
+  await new Promise((r) => setTimeout(r, 400));
+  const runs = (await (await fetch(base + '/api/sync')).json()).runs.filter((r) => r.kind === 'metadata');
+  assert.equal(runs.length, 1, '同一类型只应有一轮同步记录');
+  assert.ok(repoCalls > 0);
+});

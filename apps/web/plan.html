@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>学习计划 · AI 产品经理学习地图</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <p style="margin:0 0 10px"><a href="/">← 返回地图</a></p>
+    <h1>每天该学什么</h1>
+    <p class="lede">按依赖关系排序，再按你的每日时长切成天。上面的一定是下面的前提——不会让你在没搞懂 RAG 的时候去学评测。</p>
+    <div class="toolbar" style="margin-bottom:0">
+      <div class="seg" role="group" aria-label="每日时长">
+        <button data-hours="1" aria-pressed="false">1 小时</button>
+        <button data-hours="1.5" aria-pressed="true">1.5 小时</button>
+        <button data-hours="2" aria-pressed="false">2 小时</button>
+      </div>
+      <div class="seg" role="group" aria-label="视图">
+        <button data-track="beginner" aria-pressed="false">入门</button>
+        <button data-track="advanced" aria-pressed="false">进阶</button>
+        <button data-track="career" aria-pressed="true">面试与晋升</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="note" id="plan-note">正在生成…</div>
+  <div id="plan"><p class="loading">加载中…</p></div>
+</main>
+
+<script>window.__BOOT__ = __BOOT_JSON__;</script>
+<script type="module" src="/plan.js"></script>
+</body>
+</html>

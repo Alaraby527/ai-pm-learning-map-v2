@@ -1,0 +1,9 @@
+# 本地数据库：运行时产物，禁止入库（见 AGENTS.md 端口与地址一节）
+data/
+
+# 无头浏览器验收时产生的临时 profile 与 DOM 快照
+.run/
+
+# 依赖与系统文件
+node_modules/
+.DS_Store

@@ -1,0 +1,262 @@
+import { TRACK_LABELS, STATUS_LABELS, STATUSES, TRACKS } from '/contracts.js';
+
+// URL 里的 track 必须先过白名单。之前直接拿 URL 原值去请求，`?track=bogus` 会让 /api/map 返回 400，
+// 而载入失败时 bindEvents 根本不会执行 —— 整个页面卡死，连切换视图都点不动。
+const requestedTrack = new URLSearchParams(location.search).get('track');
+const state = {
+  track: TRACKS.includes(requestedTrack) ? requestedTrack : 'career',
+  map: null,
+  syncing: false,
+  staleOpen: false,
+  staleItems: null,
+};
+
+const $ = (sel) => document.querySelector(sel);
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const TRACK_NOTES = {
+  beginner: '入门视图：只覆盖「PM 基本功 + AI 与 LLM 认知」两层。目标不是懂原理，是能听懂工程师在说什么。',
+  advanced: '进阶视图：加上「AI 产品设计 + 评测与工程」。这一层决定你能不能把一个 demo 变成能上线的东西。',
+  career: '面试与晋升视图：覆盖全部五层，含作品集与面试题。想先打基础可以切到「入门」。',
+};
+
+function renderStats(stats, syncedAt) {
+  $('#s-nodes').textContent = stats.nodeCount;
+  $('#s-res').textContent = stats.resourceCount;
+  $('#s-done').textContent = stats.doneCount;
+  $('#s-stale').textContent = stats.staleCount;
+  if (syncedAt) $('#s-sync').textContent = new Date(syncedAt).toLocaleString('zh-CN');
+  // 没有过时资源时这个数字点了也没东西看，那就不该让人点。
+  $('#s-stale-btn').disabled = stats.staleCount === 0;
+}
+
+function dateOnly(s) {
+  if (!s) return '未知';
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? '未知' : d.toLocaleDateString('zh-CN');
+}
+
+// node_ids 是逗号分隔的节点 id；标题从当前视图里找，找不到就退回显示 id
+// （资源可能挂在不属于当前视图的层上，链接本身仍然有效）。
+function nodeLink(id) {
+  let title = null;
+  for (const l of state.map?.layers ?? []) {
+    for (const n of l.nodes) if (n.id === id) title = n.title;
+  }
+  return `<a href="/node.html?id=${encodeURIComponent(id)}">${esc(title ?? id)}</a>`;
+}
+
+function staleItem(r) {
+  const reason = r.archived ? '已归档' : '超过 365 天未推送';
+  // stars 为 NULL 表示「未知」，不是 0 —— 直接显示 0 会把「没抓到」说成「没人关注」。
+  const stars = r.stars === null || r.stars === undefined ? 'star 未知' : `${r.stars} ★`;
+  const nodes = String(r.node_ids ?? '')
+    .split(',')
+    .filter(Boolean)
+    .map(nodeLink)
+    .join('、');
+  return `
+    <article class="stale-item">
+      <div class="stale-item-head">
+        <a href="${esc(r.url)}" target="_blank" rel="noreferrer noopener">${esc(r.full_name)}</a>
+        <span class="tag stale">${esc(reason)}</span>
+      </div>
+      <p class="stale-meta">${esc(r.title)}</p>
+      <p class="stale-meta">${esc(stars)} · 最近推送 ${esc(dateOnly(r.pushed_at))} · 元数据同步于 ${esc(dateOnly(r.synced_at))}</p>
+      <p class="stale-meta">挂在：${nodes || '（没有挂在任何节点上）'}</p>
+    </article>`;
+}
+
+function renderStale() {
+  const items = state.staleItems ?? [];
+  $('#stale-list').innerHTML = items.length
+    ? items.map(staleItem).join('')
+    : '<p class="loading">当前没有过时资源。</p>';
+}
+
+async function toggleStale() {
+  const panel = $('#stale-panel');
+  state.staleOpen = !state.staleOpen;
+  $('#s-stale-btn').setAttribute('aria-expanded', String(state.staleOpen));
+  panel.hidden = !state.staleOpen;
+  if (!state.staleOpen) return;
+  if (state.staleItems) {
+    renderStale();
+    return;
+  }
+  $('#stale-list').innerHTML = '<p class="loading">正在读取…</p>';
+  try {
+    const res = await fetch('/api/resources?stale=1');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    state.staleItems = data.items ?? [];
+    renderStale();
+  } catch (err) {
+    $('#stale-list').innerHTML = `<p class="loading err">读取失败：${esc(err.message)}</p>`;
+  }
+}
+
+function nodeCard(n) {
+  const status = STATUSES.includes(n.status) ? n.status : 'todo';
+  return `
+    <article class="node ${status === 'done' ? 'done' : ''}" data-node="${esc(n.id)}">
+      <div class="node-head">
+        <div>
+          <h3 class="node-title"><a href="/node.html?id=${encodeURIComponent(n.id)}" style="color:inherit">${esc(n.title)}</a></h3>
+          <p class="node-summary">${esc(n.summary)}</p>
+        </div>
+      </div>
+      <div class="node-foot">
+        <span>${n.est_minutes} 分钟</span>
+        <span class="tag ${n.depth === 'optional' ? 'optional' : ''}">${n.depth === 'core' ? '必学' : '选学'}</span>
+        <span>${n.resource_count} 个资源</span>
+        <div class="progress" data-progress="${esc(n.id)}">
+          ${STATUSES.map(
+            (s) => `<button data-status="${s}" aria-pressed="${s === status}">${STATUS_LABELS[s]}</button>`
+          ).join('')}
+        </div>
+      </div>
+    </article>`;
+}
+
+function render() {
+  const { layers, stats, syncedAt } = state.map;
+  renderStats(stats, syncedAt);
+  $('#track-note').textContent = TRACK_NOTES[state.track] ?? '';
+
+  const html = layers
+    .filter((l) => l.nodes.length > 0)
+    .map(
+      (l) => `
+      <section class="layer">
+        <div class="layer-head">
+          <span class="layer-ord">L${l.ordinal}</span>
+          <h2>${esc(l.title)}</h2>
+        </div>
+        <div class="layer-meta">
+          <span><em>入口条件</em> · ${esc(l.entry_criteria)}</span>
+          <span><em>出口产物</em> · ${esc(l.exit_artifact)}</span>
+        </div>
+        ${l.nodes.map(nodeCard).join('')}
+      </section>`
+    )
+    .join('');
+
+  $('#map').innerHTML = html || '<p class="loading">这个视图下还没有节点。</p>';
+}
+
+async function loadMap() {
+  const res = await fetch(`/api/map?track=${encodeURIComponent(state.track)}`);
+  if (!res.ok) throw new Error(`加载失败：HTTP ${res.status}`);
+  state.map = await res.json();
+  render();
+}
+
+/** plan.md 第 4 层的约定：加载失败要显示错误条，并且能重试，而不是留一块空白。 */
+function showError(message) {
+  $('#map').innerHTML = message
+    ? `<p class="loading err">${esc(message)}<button class="action" data-retry style="margin-left:10px">重试</button></p>`
+    : '<p class="loading">正在加载地图…</p>';
+}
+
+async function reload() {
+  showError(null);
+  try {
+    await loadMap();
+  } catch (err) {
+    showError(err.message);
+    console.error(err);
+  }
+}
+
+async function setProgress(nodeId, status) {
+  const res = await fetch('/api/progress', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ nodeId, status }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.error ?? '保存失败');
+    return;
+  }
+  await loadMap();
+}
+
+function bindEvents() {
+  document.querySelectorAll('[data-track]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.track === state.track));
+    btn.addEventListener('click', async () => {
+      state.track = btn.dataset.track;
+      document.querySelectorAll('[data-track]').forEach((b) =>
+        b.setAttribute('aria-pressed', String(b.dataset.track === state.track))
+      );
+      const url = new URL(location.href);
+      url.searchParams.set('track', state.track);
+      history.replaceState(null, '', url);
+      // 切视图失败不能变成 unhandled rejection，也不能把旧地图留在屏幕上装作成功。
+      await reload();
+    });
+  });
+
+  $('#map').addEventListener('click', (e) => {
+    if (e.target.closest('[data-retry]')) {
+      reload();
+      return;
+    }
+    const btn = e.target.closest('[data-status]');
+    if (!btn) return;
+    const wrap = btn.closest('[data-progress]');
+    setProgress(wrap.dataset.progress, btn.dataset.status).catch((err) => {
+      showError(err.message);
+      console.error(err);
+    });
+  });
+
+  $('#s-stale-btn').addEventListener('click', toggleStale);
+  $('#stale-close').addEventListener('click', toggleStale);
+
+  $('#btn-sync').addEventListener('click', async () => {
+    if (state.syncing) return;
+    const btn = $('#btn-sync');
+    state.syncing = true;
+    btn.disabled = true;
+    btn.textContent = '同步中…';
+    try {
+      const res = await fetch('/api/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'metadata' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? '同步失败');
+      btn.textContent = `已更新 ${data.changed} 个 ✓`;
+      await loadMap();
+      setTimeout(() => {
+        btn.textContent = '立即同步 GitHub';
+        btn.disabled = false;
+        state.syncing = false;
+      }, 2500);
+    } catch (err) {
+      btn.textContent = `同步失败：${err.message}`;
+      setTimeout(() => {
+        btn.textContent = '立即同步 GitHub';
+        btn.disabled = false;
+        state.syncing = false;
+      }, 4000);
+    }
+  });
+}
+
+(async function main() {
+  // 先绑事件再加载数据：这样即使首屏请求失败，视图切换、同步按钮、过时抽屉、重试都还是活的。
+  bindEvents();
+  try {
+    await loadMap();
+    if (new URLSearchParams(location.search).get('stale') === '1') await toggleStale();
+  } catch (err) {
+    showError(err.message);
+    console.error(err);
+  }
+})();

@@ -1,0 +1,145 @@
+/**
+ * 前后端唯一的共享契约。
+ * 前端与后端都只从这里取枚举与校验函数，禁止各自硬编码字符串。
+ */
+
+export const LAYER_IDS = Object.freeze([
+  'foundation',
+  'ai-basics',
+  'ai-design',
+  'eval-engineering',
+  'shipping',
+]);
+
+export const DEPTHS = Object.freeze(['core', 'optional']);
+export const TRACKS = Object.freeze(['beginner', 'advanced', 'career']);
+export const KINDS = Object.freeze(['repo', 'course', 'doc']);
+export const ROLES = Object.freeze(['required', 'optional']);
+export const VERDICTS = Object.freeze(['accepted', 'rejected', 'pending']);
+export const SYNC_KINDS = Object.freeze(['metadata', 'discovery']);
+export const STATUSES = Object.freeze(['todo', 'doing', 'done']);
+
+/** 每个视图最多覆盖到第几层。前端切换视图与后端生成计划共用这一份。 */
+export const TRACK_MAX_ORDINAL = Object.freeze({
+  beginner: 2,
+  advanced: 4,
+  career: 5,
+});
+
+export const TRACK_LABELS = Object.freeze({
+  beginner: '入门视图',
+  advanced: '进阶视图',
+  career: '面试与晋升',
+});
+
+export const STATUS_LABELS = Object.freeze({
+  todo: '未开始',
+  doing: '进行中',
+  done: '已完成',
+});
+
+export const VERDICT_LABELS = Object.freeze({
+  accepted: '建议收录',
+  pending: '待观察',
+  rejected: '不建议',
+});
+
+/** 超过这个天数没有推送，且未归档，视为「可能过时」。 */
+export const STALE_AFTER_DAYS = 365;
+
+export function isLayerId(v) {
+  return LAYER_IDS.includes(v);
+}
+export function isDepth(v) {
+  return DEPTHS.includes(v);
+}
+export function isTrack(v) {
+  return TRACKS.includes(v);
+}
+export function isKind(v) {
+  return KINDS.includes(v);
+}
+export function isVerdict(v) {
+  return VERDICTS.includes(v);
+}
+export function isStatus(v) {
+  return STATUSES.includes(v);
+}
+
+/** 抛出可读错误，调用方不需要自己拼字符串。 */
+export function assertEnum(name, value, allowed) {
+  if (!allowed.includes(value)) {
+    throw new Error(`字段 ${name} 的取值 "${value}" 不合法，允许：${allowed.join(' / ')}`);
+  }
+  return value;
+}
+
+/**
+ * 过时判定。archived 优先；pushed_at 为空表示未知，不判定为过时（不能把未知当过期）。
+ */
+export function isStale({ archived, pushed_at }, now = new Date()) {
+  if (archived) return true;
+  if (!pushed_at) return false;
+  const t = Date.parse(pushed_at);
+  if (Number.isNaN(t)) return false;
+  const days = (now.getTime() - t) / 86400000;
+  return days > STALE_AFTER_DAYS;
+}
+
+/** 每日容量（分钟）。1.5 小时 = 90 分钟。 */
+export function capacityMinutes(hours) {
+  const h = Number(hours);
+  if (!Number.isFinite(h) || h <= 0) throw new Error(`每日时长必须是正数，收到 "${hours}"`);
+  if (h > 12) throw new Error(`每日时长不能超过 12 小时，收到 "${hours}"`);
+  return Math.round(h * 60);
+}
+
+/**
+ * 契约自检：给一条 map 响应做结构校验。
+ * 返回错误数组，空数组代表通过。前后端都可调用。
+ */
+export function validateMapPayload(payload) {
+  const errors = [];
+  if (!payload || typeof payload !== 'object') return ['响应不是对象'];
+  if (!Array.isArray(payload.layers)) errors.push('layers 必须是数组');
+  if (!payload.stats || typeof payload.stats !== 'object') errors.push('stats 缺失');
+
+  if (Array.isArray(payload.layers)) {
+    payload.layers.forEach((layer, i) => {
+      if (!isLayerId(layer?.id)) errors.push(`layers[${i}].id 非法：${layer?.id}`);
+      if (typeof layer?.ordinal !== 'number') errors.push(`layers[${i}].ordinal 必须是数字`);
+      if (!Array.isArray(layer?.nodes)) errors.push(`layers[${i}].nodes 必须是数组`);
+      (layer?.nodes ?? []).forEach((node, j) => {
+        if (typeof node?.id !== 'string' || !node.id) errors.push(`layers[${i}].nodes[${j}].id 缺失`);
+        if (!isDepth(node?.depth)) errors.push(`节点 ${node?.id} 的 depth 非法：${node?.depth}`);
+        if (!isTrack(node?.track)) errors.push(`节点 ${node?.id} 的 track 非法：${node?.track}`);
+        if (!(node?.est_minutes > 0)) errors.push(`节点 ${node?.id} 的 est_minutes 必须为正`);
+        if (!isStatus(node?.status)) errors.push(`节点 ${node?.id} 的 status 非法：${node?.status}`);
+      });
+    });
+  }
+  return errors;
+}
+
+/** 给计划响应做结构校验，重点抓「前提出现在后面」这类顺序错误。 */
+export function validatePlanPayload(payload) {
+  const errors = [];
+  if (!Array.isArray(payload?.days)) return ['days 必须是数组'];
+  const seen = new Set();
+  payload.days.forEach((day, i) => {
+    if (day.day !== i + 1) errors.push(`第 ${i} 个元素的天数编号应为 ${i + 1}，实际 ${day.day}`);
+    if (!(day.totalMinutes <= payload.capacity)) {
+      const only = day.nodes?.length === 1;
+      if (!only) errors.push(`第 ${day.day} 天超容量：${day.totalMinutes} > ${payload.capacity}`);
+    }
+    for (const n of day.nodes ?? []) {
+      for (const p of n.prereqs ?? []) {
+        if (!seen.has(p)) {
+          errors.push(`第 ${day.day} 天的 ${n.id} 前置 ${p} 未在此之前完成`);
+        }
+      }
+      seen.add(n.id);
+    }
+  });
+  return errors;
+}

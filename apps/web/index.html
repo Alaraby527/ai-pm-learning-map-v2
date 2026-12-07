@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 产品经理学习地图</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1>AI 产品经理学习地图</h1>
+    <p class="lede">五层能力、<b>{{nodeCount}}</b> 个学习节点，按依赖关系排出你明天该学什么。资源全部来自 GitHub，每天自动刷新 star 与活跃度——过期的东西会被标出来，而不是悄悄留在那里。</p>
+    <div class="stats">
+      <div class="stat"><b id="s-nodes">{{nodeCount}}</b>学习节点</div>
+      <div class="stat"><b id="s-res">{{resourceCount}}</b>GitHub 资源</div>
+      <div class="stat"><b id="s-done">{{doneCount}}</b>已完成</div>
+      <button class="stat warn as-btn" id="s-stale-btn" aria-expanded="false" aria-controls="stale-panel" title="展开看是哪几个资源"><b id="s-stale">{{staleCount}}</b>可能过时<span class="caret">▾</span></button>
+      <div class="stat"><b id="s-sync" style="font-size:13px;font-weight:500">{{syncedAt}}</b>上次同步</div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="toolbar">
+    <div class="seg" role="group" aria-label="选择视图">
+      <button data-track="beginner" aria-pressed="false">入门</button>
+      <button data-track="advanced" aria-pressed="false">进阶</button>
+      <button data-track="career" aria-pressed="true">面试与晋升</button>
+    </div>
+    <div style="display:flex;gap:8px">
+      <a class="action" href="/plan.html" style="text-decoration:none">生成学习计划 →</a>
+      <a class="action" href="/candidates.html" style="text-decoration:none">待确认候选 →</a>
+      <button class="action" id="btn-sync">立即同步 GitHub</button>
+    </div>
+  </div>
+
+  <div class="note" id="track-note">面试与晋升视图：覆盖全部五层，含作品集与面试题。想先打基础可以切到「入门」。</div>
+
+  <section class="stale-panel" id="stale-panel" hidden>
+    <div class="stale-panel-head">
+      <h2>可能过时的 GitHub 资源</h2>
+      <button class="stale-close" id="stale-close">收起</button>
+    </div>
+    <p class="stale-hint">「可能过时」= 仓库已被归档，或超过 365 天没有推送。<b>这不等于不能用</b>——经典材料的价值不会因为一年没人提交就消失。它的意思是：在你把它当成推荐转给别人之前，先自己确认一遍它还对不对得上现在的 AI 环境。</p>
+    <div id="stale-list"><p class="loading">正在读取…</p></div>
+  </section>
+
+  <div id="map"><p class="loading">正在加载地图…</p></div>
+</main>
+
+<footer class="wrap">
+  资源元数据来自 GitHub REST API，star 与推送时间会随同步更新。本页数字由服务端渲染，与 <code>/api/map</code> 和数据库一致。
+</footer>
+
+<script>window.__BOOT__ = __BOOT_JSON__;</script>
+<script type="module" src="/index.js"></script>
+</body>
+</html>

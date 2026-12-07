@@ -1,0 +1,4 @@
+ai-pm-learning-map
+人工确认 2026-12-08（用户在本机走完五个页面后回复「可以」，同时提出 UI 需重做——UI 属后续增量，不影响本层判据）
+证据：节点 44 ≥ 40、资源 40 ≥ 20、40/40 有 synced_at；/api/map 与 DB 一致；计划覆盖 38/38 必学节点；抽样 archlizheng/AIPM-Wiki star 593 vs GitHub 593
+完整记录：docs/evidence/acceptance.txt（22 项通过 / 0 失败 / 0 跳过）；缺陷与复核见 docs/defect-log.md
