@@ -180,3 +180,23 @@ node scripts/verify-acceptance.mjs           → 20 项全通过（修复前 19/
 - `tests/db.test.mjs` / `tests/api.test.mjs` 的 `入门视图的统计只算前两层` 与 `GET /api/map 三种视图返回的节点数依次递增` 增加「列出的节点数 == 统计数」「非空层顺序」断言（D1）
 
 其中 **D1（新断言）、D4、D6 三条在修复前必然失败** —— 这是「修复有据」而不是「改完看起来没问题」的区别。D5 / D8 / D9 / D10 的修复没有独立测试覆盖，只有代码核对与验收脚本的间接覆盖（`[page]` 层会真实渲染首页与节点页），这是本文件的已知缺口，记录在此。
+
+## D12 · 同步遇到非 ASCII 的 GITHUB_TOKEN 时报底层 TypeError（2026-12-08 实测发现，未修）
+
+- 现象：`.run/github-token` 里放的不是真 token（占位符文本，含中文），`POST /api/sync` 的 44 条记录全部失败：
+  `网络错误：Cannot convert argument to a ByteString because the character at index 7 has a value of 25226 which is greater than 255.`
+- 根因：`apps/api/github.mjs:15` 把 token 直接塞进请求头 `headers.Authorization = \`Bearer ${token}\``，
+  而 HTTP 头只接受 Latin-1（ByteString）；非 ASCII 字符在 `fetch` 内部抛错，错误信息对用户毫无指向性。
+- 影响：整轮同步 44 条全失败，但用户看不懂该去改哪里；`sync_runs.error` 里也只有这行 TypeError。
+- 建议修法：`makeClient()` 里先做一次 token 体检——`/^[\x21-\x7E]+$/` 不通过就直接抛出可读错误
+  （例如「GITHUB_TOKEN 含非 ASCII 字符，请检查是不是把占位符或中文写进了 token 文件」），
+  并在 `sync_runs.error` 里体现为「未认证/Token 非法」而不是网络错误。
+- 复现：`printf '%s' 'ab把cd' > .run/github-token` → 带该 env 启动服务 → `POST /api/sync`。
+
+## D13 · 验收脚本的 star 抽查不用 Token，共享出口 IP 限流时必假失败（2026-12-08 已修）
+
+- 现象：应用侧明明能用 `GITHUB_TOKEN` 同步（44/44 成功），但三层验收的「抽样仓库 star 与 GitHub 实时值一致」仍然失败，
+  报 `live=undefined`——因为 `scripts/verify-acceptance.mjs` 的抽查是**自己裸 fetch**，没带 `Authorization`，
+  走的是 60/小时且被同 IP 其他请求吃光的那条通道。
+- 修法：抽查改为「有 `GITHUB_TOKEN` 就带上」（不改变无 Token 也能跑的约定，spec R3.6），
+  并把「拿不到数据」与「数据有偏差」分开报：前者打印 `GitHub 返回 401/403（原因）`，后者照旧算 10% 偏差。

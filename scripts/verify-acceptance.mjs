@@ -109,11 +109,24 @@ async function layerContent() {
   const sample = db.prepare("SELECT full_name, stars FROM resources WHERE full_name='archlizheng/AIPM-Wiki'").get();
   try {
     const r = await fetch(`https://api.github.com/repos/${sample.full_name}`, {
-      headers: { 'user-agent': 'ai-pm-learning-map', accept: 'application/vnd.github+json' },
+      headers: {
+        'user-agent': 'ai-pm-learning-map',
+        accept: 'application/vnd.github+json',
+        ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+      },
     });
     const live = await r.json();
-    const drift = Math.abs(live.stargazers_count - sample.stars) / Math.max(live.stargazers_count, 1);
-    check('content', '抽样仓库 star 与 GitHub 实时值一致', drift < 0.1, `${sample.full_name} db=${sample.stars} live=${live.stargazers_count}`);
+    if (!r.ok || typeof live.stargazers_count !== 'number') {
+      check(
+        'content',
+        '抽样仓库 star 与 GitHub 实时值一致',
+        false,
+        `GitHub 返回 ${r.status}（${live.message ?? '响应里没有 stargazers_count'}）`,
+      );
+    } else {
+      const drift = Math.abs(live.stargazers_count - sample.stars) / Math.max(live.stargazers_count, 1);
+      check('content', '抽样仓库 star 与 GitHub 实时值一致', drift < 0.1, `${sample.full_name} db=${sample.stars} live=${live.stargazers_count}`);
+    }
   } catch {
     check('content', '抽样仓库 star 与 GitHub 实时值一致', false, 'GitHub 请求失败（可能限流）');
   }
