@@ -122,6 +122,7 @@ export const NODE_RESOURCES = {
   'e-why-eval': [['openai/evals', 'required']],
   'e-dataset': [['openai/evals', 'required'], ['aishwaryanr/awesome-generative-ai-guide', 'optional']],
   'e-metrics': [['EleutherAI/lm-evaluation-harness', 'required']],
+  'e-attribution': [['archlizheng/AIPM-Wiki', 'required'], ['eugeneyan/applied-ml', 'optional']],
   'e-llm-judge': [['openai/evals', 'optional']],
   'e-practice': [['archlizheng/AIPM-Wiki', 'required'], ['openai/evals', 'optional']],
   'e-harness': [['andrewyng/openworker', 'required'], ['shareAI-lab/learn-claude-code', 'required'], ['bytedance/deer-flow', 'optional'], ['humanlayer/12-factor-agents', 'optional']],

@@ -74,3 +74,10 @@
 - [x] T45 元数据同步受共享出口 IP 限流（`API rate limit exceeded for 120.253.216.77`，重置 2026-12-08T17:14:48Z）：验收的「抽样 star 与实时值一致」一项因此失败（db=542 / live 取不到）。已留后台作业 `.run/sync-and-verify.sh` 在重置后自动同步并复跑验收，目标 22/22
 - [x] T46 修验收脚本的 star 抽查（D13）：带 `GITHUB_TOKEN` 时加 `Authorization` 头，并把「拿不到数据」与「数据有偏差」分开报错；无 Token 仍可运行（spec R3.6）。带 Token 复跑三层验收 22/22，抽样 `AIPM-Wiki db=596 live=596`
 - [x] T47 用只读 Token 完成一次真实元数据同步：runId=5，fetched=44 / changed=42 / failed=0（把种子里的旧 star 全部刷新为实时值）
+
+## 产出层增量（2026-12-09，用户 m02934 要求「3. 做」）
+- [x] T48 节点级产出物与合格判据：写进关键节点摘要（e-a-b、e-attribution 等）
+- [x] T49 新增「归因」节点 e-attribution（L4 / 60 分钟 / core），依赖 e-metrics，解锁 e-a-b
+- [x] T50 把 A/B 由选学升为必学（e-a-b：depth optional → core）
+- [x] T51 D12 修复：github.mjs 的 makeClient 对 token 做 Latin-1 体检并抛出可读错误
+- [x] T52 复验：node --test 81/81；三层验收 22/22（验收脚本必须带上 GITHUB_TOKEN 运行）

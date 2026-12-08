@@ -7,6 +7,15 @@
 const API = 'https://api.github.com';
 
 export function makeClient({ token = process.env.GITHUB_TOKEN, fetchImpl = globalThis.fetch, userAgent = 'ai-pm-learning-map' } = {}) {
+  // D12：HTTP 头只接受 Latin-1，token 里有中文/空格会在 fetch 内部抛 ByteString TypeError，
+  // 44 条资源一起失败却看不出该改哪里。这里早失败、并把「怎么改」写进错误里。
+  // 注意：不设 GITHUB_TOKEN 仍然走未认证通道（spec R3.6），只有「设了但设错」才会到这里。
+  if (token && !/^[\x21-\x7e]+$/.test(token)) {
+    throw new Error(
+      'GITHUB_TOKEN 含非 ASCII 字符或空白，无法放进 HTTP 请求头。请检查 .run/github-token 里是不是写成了占位符、中文或带换行；' +
+        '也可以直接清空该变量，用未认证的 60/小时通道运行。',
+    );
+  }
   const headers = {
     Accept: 'application/vnd.github+json',
     'User-Agent': userAgent,
