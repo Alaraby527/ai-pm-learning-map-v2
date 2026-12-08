@@ -55,3 +55,22 @@
 - [x] T34 R5.4：已完成节点若有资源被标记为可能过时，详情页必须提示复查
 - [x] T35 候选池页 fetch 失败不再被说成「还没有同步记录」
 - [x] T36 AC-5 措辞修正（经用户拍板）：删掉数学上不可达的「总天数 = ceil(总时长/hours)」，换成三条可验证判据（每天不超容量 / 前置都在此前 / 计划页必须解释天数为什么多于公式）；`scripts/verify-acceptance.mjs` 补两条检查（20 → 22 项），其中前置顺序那条独立算一遍位置而不复用 `validatePlanPayload`。算法未改动。
+
+### 内容重排（汇总 archlizheng/AIPM-Wiki 之后，2026-12-08 追加）
+
+来源与依据：`docs/aipm-wiki-synthesis.md`（六板块实测表、缺口清单、对齐表）。该仓库许可为 CC BY-NC-SA 4.0，署名归 **破壁BreakingWall**，本文档与页面均保留署名与协议声明，仅作个人学习用途。
+
+- [x] T37 新增 `a-glossary`（术语速查，L2，前置 `a-llm-intuition`，解锁 `a-prompt`）：补齐 AIPM-Wiki `01-ai-basics/glossary.md` 覆盖的空白——我们有 11 个认知节点，却没有一个「术语查得到」的入口。
+- [x] T38 新增 `e-practice`（带数据的评测练习台，L4，前置 `e-dataset`，解锁 `e-regression`）：把 AIPM-Wiki `02-pm-skills/practice/` 的「内部 IT 服务助手四课」（12 份虚构制度 + 30 条评测 + 4 条扩展验收 + 4 道原创题）作为练习素材，解决「切块与调优没有数据练不会」。
+- [x] T39 把 `archlizheng/AIPM-Wiki` 挂到 `a-glossary`/`e-practice`/`s-portfolio`（均为 required），并在摘要里写明读哪个目录，而不是笼统地「读这个仓库」。
+- [x] T40 补丁：`s-portfolio` 的产出物定义改为「一篇按 AIPM-Wiki 模板写的项目深挖」。其 `preparation/portfolio-and-demo.md`（14,070 B）与 `project-deep-dive.md`（15,420 B）是目前最具体的作品集材料。
+
+## 收尾：融合吴恩达 Agent Harness（T41–T43，2026-12-08）
+来源：Datawhale 公众号 2026-12-08 文章《吴恩达开新课了！1小时上手 Agent Harness！》 https://mp.weixin.qq.com/s/3T2sQfTkMHJ1CLD3XAZupA （微信对非浏览器环境返回验证页，改用本机无头浏览器抓取）。课程地址 https://www.deeplearning.ai/courses/agent-harness-engineering 。
+- [x] T41 用 GitHub API 逐条核实文章提到的仓库真实元数据：`andrewyng/openworker` 22071★ / pushed 2026-12-07T05:23:34Z / MIT；`shareAI-lab/learn-claude-code` 81444★ / pushed 2026-11-15T13:41:46Z / MIT。禁止手写编造
+- [x] T42 新增 L4 节点 `e-harness`「Agent Harness：把 demo 变成有边界的生产力工具」（90 分钟 / core / advanced），依赖 `a-agent-build`，解锁 `e-agent-hardening`；挂 openworker(required) + learn-claude-code(required) + 12-factor-agents(optional)；课程自身的地址写在节点摘要里（非 GitHub 仓库不进 resources，避免破坏「元数据只能来自 GitHub API」）
+- [x] T43 删库重建 → `node --test` 81/81 → 重启服务 → 三层验收 22/22（nodes=47 / resources=42 / node_deps=68 / node_resources=84），记录写入 docs/evidence/acceptance.txt
+- [x] T44 追加两条「更热但不稀释重点」的资源：`bytedance/deer-flow` 86260★ / MIT / pushed 2026-12-08T14:06:59Z，`rohitg00/ai-engineering-from-scratch` 82256★ / MIT / pushed 2026-12-08T10:31:44Z（均逐条 curl 核实）；挂到 `e-harness`(optional) 与 `e-agent-hardening`(optional)。重建后 nodes=47 / resources=44 / node_resources=87，`node --test` 81/81
+- [x] T45 元数据同步受共享出口 IP 限流（`API rate limit exceeded for 120.253.216.77`，重置 2026-12-08T17:14:48Z）：验收的「抽样 star 与实时值一致」一项因此失败（db=542 / live 取不到）。已留后台作业 `.run/sync-and-verify.sh` 在重置后自动同步并复跑验收，目标 22/22
+- [x] T46 修验收脚本的 star 抽查（D13）：带 `GITHUB_TOKEN` 时加 `Authorization` 头，并把「拿不到数据」与「数据有偏差」分开报错；无 Token 仍可运行（spec R3.6）。带 Token 复跑三层验收 22/22，抽样 `AIPM-Wiki db=596 live=596`
+- [x] T47 用只读 Token 完成一次真实元数据同步：runId=5，fetched=44 / changed=42 / failed=0（把种子里的旧 star 全部刷新为实时值）

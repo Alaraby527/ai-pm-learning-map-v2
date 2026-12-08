@@ -40,6 +40,12 @@ export const RESOURCES = [
   R('langchain-ai/agents-from-scratch', 'LangChain 官方课程：带 human-in-the-loop 与长期记忆的邮件助手', 'course', 2468, '2026-08-11T15:37:42Z', 'MIT', 0, RESEARCH_AT),
   R('fancyboi999/ai-engineering-from-scratch-zh', 'AI 工程师从零到一（中文全量翻译，20 阶段长路径）', 'course', 1394, '2026-12-07T03:51:14Z', 'MIT', 0, RESEARCH_AT),
 
+  // ── Agent Harness：大模型外面那层控制代码（来源：Datawhale 2026-12-08 文章「吴恩达开新课了！1小时上手 Agent Harness！」） ──
+  R('andrewyng/openworker', 'OpenWorker：吴恩达开源的 Agent Harness SDK（课程底座，MIT）', 'repo', 22071, '2026-12-07T05:23:34Z', 'MIT', 0, '2026-12-08T16:15:00Z'),
+  R('shareAI-lab/learn-claude-code', '从零实现一个 nano Claude Code 式 agent harness（Bash 就够了）', 'repo', 81444, '2026-11-15T13:41:46Z', 'MIT', 0, '2026-12-08T16:15:00Z'),
+  R('bytedance/deer-flow', 'DeerFlow：字节开源的长程 SuperAgent harness（会调研、写代码、出成品）', 'repo', 86260, '2026-12-08T14:06:59Z', 'MIT', 0, '2026-12-08T16:25:00Z'),
+  R('rohitg00/ai-engineering-from-scratch', 'AI 工程师从零到一（英文原版：Learn it. Build it. Ship it.）', 'repo', 82256, '2026-12-08T10:31:44Z', 'MIT', 0, '2026-12-08T16:25:00Z'),
+
   // ── AI 基础与 LLM ────────────────────────────────────────────
   R('mlabonne/llm-course', 'LLM 课程：从基础到微调与部署', 'course', 85202, '2026-02-05T13:09:26Z', 'Apache-2.0'),
   R('microsoft/AI-For-Beginners', 'AI for Beginners：12 周 24 课', 'course', 71232, '2026-11-15T19:46:34Z', 'MIT'),
@@ -92,6 +98,7 @@ export const NODE_RESOURCES = {
 
   'a-llm-intuition': [['mlabonne/llm-course', 'required'], ['microsoft/AI-For-Beginners', 'optional']],
   'a-context': [['dair-ai/Prompt-Engineering-Guide', 'required']],
+  'a-glossary': [['archlizheng/AIPM-Wiki', 'required'], ['mlabonne/llm-course', 'optional']],
   'a-prompt': [['dair-ai/Prompt-Engineering-Guide', 'required'], ['anthropics/claude-cookbooks', 'optional'], ['anthropics/courses', 'optional'], ['f/prompts.chat', 'optional']],
   'a-embedding': [['langchain-ai/rag-from-scratch', 'required']],
   'a-rag': [['langchain-ai/rag-from-scratch', 'required'], ['Shubhamsaboo/awesome-llm-apps', 'optional']],
@@ -116,9 +123,11 @@ export const NODE_RESOURCES = {
   'e-dataset': [['openai/evals', 'required'], ['aishwaryanr/awesome-generative-ai-guide', 'optional']],
   'e-metrics': [['EleutherAI/lm-evaluation-harness', 'required']],
   'e-llm-judge': [['openai/evals', 'optional']],
+  'e-practice': [['archlizheng/AIPM-Wiki', 'required'], ['openai/evals', 'optional']],
+  'e-harness': [['andrewyng/openworker', 'required'], ['shareAI-lab/learn-claude-code', 'required'], ['bytedance/deer-flow', 'optional'], ['humanlayer/12-factor-agents', 'optional']],
   'e-regression': [['EleutherAI/lm-evaluation-harness', 'required'], ['promptfoo/promptfoo', 'required']],
   'e-observability': [['langfuse/langfuse', 'required'], ['comet-ml/opik', 'optional']],
-  'e-agent-hardening': [['NirDiamant/agents-towards-production', 'required'], ['humanlayer/12-factor-agents', 'required'], ['datawhalechina/hello-agents', 'optional']],
+  'e-agent-hardening': [['NirDiamant/agents-towards-production', 'required'], ['humanlayer/12-factor-agents', 'required'], ['bytedance/deer-flow', 'optional'], ['rohitg00/ai-engineering-from-scratch', 'optional'], ['datawhalechina/hello-agents', 'optional']],
   'e-safety': [['guardrails-ai/guardrails', 'required'], ['anthropics/claude-cookbooks', 'optional']],
   'e-a-b': [['langfuse/langfuse', 'optional']],
 
@@ -127,6 +136,6 @@ export const NODE_RESOURCES = {
   's-launch': [['GoogleCloudPlatform/generative-ai', 'optional']],
   's-pricing': [['openai/openai-cookbook', 'optional']],
   's-roi': [['eugeneyan/applied-ml', 'required']],
-  's-portfolio': [['AliceDel66/ai-pm-roadmap', 'required']],
+  's-portfolio': [['archlizheng/AIPM-Wiki', 'required'], ['AliceDel66/ai-pm-roadmap', 'optional']],
   's-interview': [['archlizheng/AIPM-Wiki', 'required'], ['aishwaryanr/awesome-generative-ai-guide', 'required']],
 };

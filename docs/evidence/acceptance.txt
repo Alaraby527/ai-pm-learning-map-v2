@@ -1,4 +1,4 @@
-(node:97322) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(node:72241) ExperimentalWarning: SQLite is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
 ────────────────────────────────────────────────────────────────────────────────────────────────
 三层验收 · AI 产品经理学习地图
@@ -9,22 +9,22 @@
   PASS  测试数量 ≥ 60  (pass=81)
 
 [content]
-  PASS  数据库有 ≥40 个节点  (nodes=44)
-  PASS  数据库有 ≥20 个资源  (resources=40)
-  PASS  每个资源都有 GitHub 同步时间戳  (40/40)
-  PASS  /api/map 节点数 == 数据库  (44 vs 44)
-  PASS  /api/map 资源数 == 数据库  (40 vs 40)
-  PASS  计划覆盖全部必学节点  (38 vs 38)
+  PASS  数据库有 ≥40 个节点  (nodes=47)
+  PASS  数据库有 ≥20 个资源  (resources=44)
+  PASS  每个资源都有 GitHub 同步时间戳  (44/44)
+  PASS  /api/map 节点数 == 数据库  (47 vs 47)
+  PASS  /api/map 资源数 == 数据库  (44 vs 44)
+  PASS  计划覆盖全部必学节点  (41 vs 41)
   PASS  每天不超过容量（单节点独占一天例外，AC-5）
   PASS  每天节点的前置都出现在此前（AC-5）
-  PASS  抽样仓库 star 与 GitHub 实时值一致  (archlizheng/AIPM-Wiki db=593 live=593)
+  PASS  抽样仓库 star 与 GitHub 实时值一致  (archlizheng/AIPM-Wiki db=596 live=596)
 
 [page]
-  PASS  首页服务端渲染节点数 == API == DB  (html=44 api=44 db=44)
-  PASS  首页服务端渲染资源数 == API == DB  (html=40 api=40 db=40)
+  PASS  首页服务端渲染节点数 == API == DB  (html=47 api=47 db=47)
+  PASS  首页服务端渲染资源数 == API == DB  (html=44 api=44 db=44)
   PASS  首页无未替换占位符
   PASS  首屏第一张卡来自同一个 API  (写一份能落地的 PRD)
-  PASS  浏览器渲染出 5 个层且节点数 == DB  (layers=5 cards=44)
+  PASS  浏览器渲染出 5 个层且节点数 == DB  (layers=5 cards=47)
   PASS  计划页说明了为什么天数多于总时长÷每日时长
   PASS  /plan.html 可访问  (HTTP 200)
   PASS  /node.html?id=a-rag 可访问  (HTTP 200)
