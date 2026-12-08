@@ -5,5 +5,7 @@ data/
 .run/
 
 # 依赖与系统文件
-node_modules/
+# 不带斜杠：apps/web/node_modules 是指向 .run/build/node_modules 的软链接（Tailwind 编译期用），
+# 带斜杠的模式只匹配「目录」，会漏掉这个软链接。
+node_modules
 .DS_Store

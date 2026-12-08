@@ -10,23 +10,31 @@ const fmtDate = (iso) => {
   return Number.isNaN(d.getTime()) ? '未知' : d.toLocaleDateString('zh-CN');
 };
 
+const VERDICT_CLASS = { accepted: 'badge-success', pending: 'badge-warning', rejected: 'badge-error' };
+
 function row(c) {
   const actionable = c.verdict !== 'rejected' && !c.reviewed_at;
+  const vclass = VERDICT_CLASS[c.verdict] ?? '';
   return `
     <tr data-cand="${c.id}">
       <td>
         <a href="https://github.com/${esc(c.full_name)}" target="_blank" rel="noopener noreferrer">${esc(c.full_name)}</a>
-        <div style="color:var(--ink-faint);font-size:12px">${esc(c.reason)}</div>
+        <div class="sub">${esc(c.reason)}</div>
       </td>
       <td class="num">${(c.score ?? 0).toFixed(3)}</td>
       <td class="num">${(c.stars ?? 0).toLocaleString()}</td>
-      <td style="white-space:nowrap">${esc(fmtDate(c.pushed_at))}</td>
-      <td>${esc(VERDICT_LABELS[c.verdict] ?? c.verdict)}${c.reviewed_at ? ' · 已处理' : ''}</td>
-      <td style="white-space:nowrap">
+      <td class="nowrap">${esc(fmtDate(c.pushed_at))}</td>
+      <td>
+        <span class="badge badge-soft ${vclass}">${esc(VERDICT_LABELS[c.verdict] ?? c.verdict)}</span>
+        ${c.reviewed_at ? '<div class="sub">已处理</div>' : ''}
+      </td>
+      <td class="nowrap">
         ${
           actionable
-            ? `<button class="action" data-confirm="${c.id}">确认收录</button>
-               <button class="action" data-reject="${c.id}">拒绝</button>`
+            ? `<div class="row-actions">
+                 <button class="btn btn-xs btn-primary" data-confirm="${c.id}">确认收录</button>
+                 <button class="btn btn-xs btn-error btn-soft" data-reject="${c.id}">拒绝</button>
+               </div>`
             : '—'
         }
       </td>
@@ -42,19 +50,19 @@ function fmtTime(iso) {
 }
 
 function runRow(r) {
-  const status = r.error ? '<span class="err">失败</span>' : r.finished_at ? '完成' : '进行中';
+  const status = r.error ? '<span class="badge badge-soft badge-error">失败</span>' : r.finished_at ? '完成' : '进行中';
   const detail =
     r.kind === 'discovery'
       ? `抓取 ${r.fetched ?? 0} · 新增 ${r.changed ?? 0}`
       : `抓取 ${r.fetched ?? 0} · 变更 ${r.changed ?? 0}`;
   return `
     <tr>
-      <td>${esc(KIND_LABEL[r.kind] ?? r.kind)}</td>
-      <td style="white-space:nowrap">${esc(fmtTime(r.started_at))}</td>
+      <td class="nowrap">${esc(KIND_LABEL[r.kind] ?? r.kind)}</td>
+      <td class="nowrap">${esc(fmtTime(r.started_at))}</td>
       <td>${status}</td>
       <td class="num">${detail}</td>
-      <td>${r.failed ? `<span class="err">${r.failed} 条失败</span>` : '—'}</td>
-      <td style="color:var(--ink-faint);font-size:12px">${esc(r.error ?? '')}</td>
+      <td>${r.failed ? `<span class="badge badge-soft badge-error">${r.failed} 条失败</span>` : '—'}</td>
+      <td><span class="sub">${esc(r.error ?? '')}</span></td>
     </tr>`;
 }
 
@@ -65,15 +73,15 @@ async function loadSyncRuns() {
   const { runs, syncing } = await res.json();
   const box = $('#sync-runs');
   if (!runs?.length) {
-    box.innerHTML = '<p class="loading">还没有同步记录。</p>';
+    box.innerHTML = '<p class="empty">还没有同步记录。</p>';
     return;
   }
   box.innerHTML = `
     ${syncing ? '<p class="note">当前有同步任务进行中…</p>' : ''}
-    <table>
+    <div class="table-wrap"><table class="table table-zebra">
       <thead><tr><th>类型</th><th>开始时间</th><th>状态</th><th class="num">明细</th><th>失败</th><th>错误</th></tr></thead>
       <tbody>${runs.map(runRow).join('')}</tbody>
-    </table>`;
+    </table></div>`;
 }
 
 async function load() {
@@ -88,21 +96,21 @@ async function load() {
   $('#counts').textContent = `共 ${items.length} 条候选，其中建议收录 ${pending.filter((c) => c.verdict === 'accepted').length} 条、待观察 ${pending.filter((c) => c.verdict === 'pending').length} 条`;
 
   if (!items.length) {
-    $('#list').innerHTML = '<p class="loading">候选池还是空的。点右上角「发现新仓库」跑一次搜索。</p>';
+    $('#list').innerHTML = '<p class="empty">候选池还是空的。点右上角「发现新仓库」跑一次搜索。</p>';
     return;
   }
 
   $('#list').innerHTML = `
-    <h2 style="font-size:16px;margin:24px 0 8px">待你决定</h2>
-    <table>
+    <h2 class="section-title">待你决定<span class="count-chip">${pending.length}</span></h2>
+    <div class="table-wrap"><table class="table table-zebra">
       <thead><tr><th>仓库</th><th class="num">得分</th><th class="num">Star</th><th>最近推送</th><th>机器判断</th><th>操作</th></tr></thead>
-      <tbody>${pending.map(row).join('') || '<tr><td colspan="6" style="color:var(--ink-faint)">没有待处理的候选</td></tr>'}</tbody>
-    </table>
-    <h2 style="font-size:16px;margin:28px 0 8px">已拒绝（不再重复出现）</h2>
-    <table>
+      <tbody>${pending.map(row).join('') || '<tr><td colspan="6" class="sub">没有待处理的候选</td></tr>'}</tbody>
+    </table></div>
+    <h2 class="section-title">已拒绝（不再重复出现）<span class="count-chip">${rejected.length}</span></h2>
+    <div class="table-wrap"><table class="table table-zebra">
       <thead><tr><th>仓库</th><th class="num">得分</th><th class="num">Star</th><th>最近推送</th><th>机器判断</th><th>操作</th></tr></thead>
-      <tbody>${rejected.map(row).join('') || '<tr><td colspan="6" style="color:var(--ink-faint)">暂无</td></tr>'}</tbody>
-    </table>`;
+      <tbody>${rejected.map(row).join('') || '<tr><td colspan="6" class="sub">暂无</td></tr>'}</tbody>
+    </table></div>`;
 }
 
 function bind() {
@@ -163,5 +171,5 @@ loadSyncRuns().catch(() => {
   $('#sync-runs').innerHTML = '<p class="err">同步记录加载失败</p>';
 });
 load().catch((err) => {
-  $('#list').innerHTML = `<p class="loading err">${esc(err.message)}</p>`;
+  $('#list').innerHTML = `<p class="muted-row err">${esc(err.message)}</p>`;
 });

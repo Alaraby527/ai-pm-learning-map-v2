@@ -18,12 +18,12 @@ function resourceRow(r) {
     <tr>
       <td>
         <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.full_name)}</a>
-        ${r.stale ? '<span class="tag stale" style="margin-left:6px">可能过时</span>' : ''}
-        <div style="color:var(--ink-faint);font-size:12px">${esc(r.title)}</div>
+        ${r.stale ? '<span class="badge badge-soft badge-error">可能过时</span>' : ''}
+        <div class="sub">${esc(r.title)}</div>
       </td>
-      <td style="white-space:nowrap">${esc(r.kind)}</td>
+      <td class="nowrap">${esc(r.kind)}</td>
       <td class="num">${esc(stars)}</td>
-      <td style="white-space:nowrap">${esc(fmtDate(r.pushed_at))}</td>
+      <td class="nowrap">${esc(fmtDate(r.pushed_at))}</td>
       <td><span class="${r.role === 'required' ? 'badge-required' : 'badge-optional'}">${r.role === 'required' ? '必读' : '选读'}</span></td>
     </tr>`;
 }
@@ -38,7 +38,7 @@ function renderStaleReview(node, resources) {
   const staleOnes = resources.filter((r) => r.stale);
   if (!staleOnes.length) return '';
   return `
-    <div class="note warn" style="margin-top:16px">
+    <div class="alert alert-soft alert-warning spaced">
       <b>这个节点你标了「已完成」，但它有 ${staleOnes.length} 个资源已被标记为可能过时：</b>
       ${staleOnes.map((r) => esc(r.full_name)).join('、')}。
       建议复查一遍 —— 你已经学到的东西不会白费，但这些资源里的工具和做法可能已经变了。
@@ -47,21 +47,35 @@ function renderStaleReview(node, resources) {
 
 async function main() {
   if (!id) {
-    $('#detail').innerHTML = '<p class="loading err">缺少节点 id，请从地图页进入。</p>';
+    $('#detail').innerHTML = '<p class="muted-row err">缺少节点 id，请从地图页进入。</p>';
     return;
   }
   const res = await fetch(`/api/node/${encodeURIComponent(id)}`);
   if (!res.ok) {
     const e = await res.json().catch(() => ({}));
-    $('#detail').innerHTML = `<p class="loading err">${esc(e.error ?? `HTTP ${res.status}`)}</p>`;
+    $('#detail').innerHTML = `<p class="muted-row err">${esc(e.error ?? `HTTP ${res.status}`)}</p>`;
     return;
   }
   const { node, layer, prereqs, unlocks, resources } = await res.json();
 
+  // 前置/解锁列表拿到的只有节点 id。直接显示 id（比如 a-agent）对人不友好，
+  // 所以再取一次地图把 id 换成标题；取不到就退回显示 id，不阻塞主内容。
+  let titles = {};
+  try {
+    const m = await fetch('/api/map?track=career');
+    if (m.ok) {
+      const body = await m.json();
+      titles = Object.fromEntries(body.layers.flatMap((l) => l.nodes.map((n) => [n.id, n.title])));
+    }
+  } catch {
+    titles = {};
+  }
+  const label = (nid) => titles[nid] ?? nid;
+
   document.title = `${node.title} · AI 产品经理学习地图`;
   $('#detail').innerHTML = `
-    <p style="margin:0 0 6px;font-size:12px;color:var(--ink-faint)">L${layer.ordinal} · ${esc(layer.title)}</p>
-    <h1 style="margin-bottom:8px">${esc(node.title)}</h1>
+    <p class="crumb">L${layer.ordinal} · ${esc(layer.title)}</p>
+    <h1>${esc(node.title)}</h1>
     <p class="lede">${esc(node.summary)}</p>
     <div class="stats">
       <div class="stat"><b>${node.est_minutes}</b>预计分钟</div>
@@ -69,7 +83,7 @@ async function main() {
       <div class="stat"><b>${resources.length}</b>配套资源</div>
       <div class="stat"><b>${unlocks.length}</b>解锁后续</div>
     </div>
-    <div class="progress" id="prog" style="margin-top:18px">
+    <div class="statuses spaced" id="prog">
       ${STATUSES.map(
         (s) => `<button data-status="${s}" aria-pressed="${s === node.status}">${STATUS_LABELS[s]}</button>`
       ).join('')}
@@ -93,27 +107,27 @@ async function main() {
   });
 
   $('#prereqs').innerHTML = prereqs.length
-    ? `<h2 style="font-size:16px;margin:28px 0 6px">先学这些</h2>
-       <ul class="req" style="margin:0;padding-left:20px">${prereqs
-         .map((p) => `<li><a href="/node.html?id=${encodeURIComponent(p)}">${esc(p)}</a></li>`)
+    ? `<h2 class="section-title">先学这些</h2>
+       <ul class="req">${prereqs
+         .map((p) => `<li><a href="/node.html?id=${encodeURIComponent(p)}">${esc(label(p))}</a><span class="who">${esc(p)}</span></li>`)
          .join('')}</ul>`
     : '<div class="note">这是起点之一，没有前置节点。</div>';
 
   $('#resources').innerHTML = resources.length
-    ? `<table>
+    ? `<div class="table-wrap"><table class="table table-zebra">
          <thead><tr><th>仓库</th><th>类型</th><th class="num">Star</th><th>最近推送</th><th>用法</th></tr></thead>
          <tbody>${resources.map(resourceRow).join('')}</tbody>
-       </table>
-       <p style="font-size:12px;color:var(--ink-faint);margin-top:10px">「可能过时」= 已归档或超过 365 天没有推送。Star 与时间为上次 GitHub 同步的真实值。</p>`
-    : '<p class="loading">这个节点暂时没有挂载资源。</p>';
+       </table></div>
+       <p class="table-note">「可能过时」= 已归档或超过 365 天没有推送。Star 与时间为上次 GitHub 同步的真实值。</p>`
+    : '<p class="empty">这个节点暂时没有挂载资源。</p>';
 
   $('#unlocks').innerHTML = unlocks.length
-    ? `<ul class="req" style="margin:0;padding-left:20px">${unlocks
-        .map((u) => `<li><a href="/node.html?id=${encodeURIComponent(u)}">${esc(u)}</a></li>`)
+    ? `<ul class="req">${unlocks
+        .map((u) => `<li><a href="/node.html?id=${encodeURIComponent(u)}">${esc(label(u))}</a><span class="who">${esc(u)}</span></li>`)
         .join('')}</ul>`
-    : '<p class="loading">这是终点节点，没有后续依赖。</p>';
+    : '<div class="note">这是终点节点，没有后续依赖。</div>';
 }
 
 main().catch((err) => {
-  $('#detail').innerHTML = `<p class="loading err">${esc(err.message)}</p>`;
+  $('#detail').innerHTML = `<p class="muted-row err">${esc(err.message)}</p>`;
 });

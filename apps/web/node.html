@@ -4,23 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>节点详情 · AI 产品经理学习地图</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/tailwind.css">
 </head>
 <body>
-<header class="top">
-  <div class="wrap">
-    <p style="margin:0 0 10px"><a href="/">← 返回地图</a></p>
-    <div id="detail"><p class="loading">正在加载节点…</p></div>
+<header class="sticky top-0 z-50 border-b-4 border-ink bg-white">
+  <div class="mx-auto flex min-h-16 max-w-5xl items-center gap-5 px-6">
+    <a class="flex items-center gap-2.5 font-extrabold whitespace-nowrap" href="/">
+      <span class="grid size-7 shrink-0 place-items-center border-2 border-ink bg-primary text-white shadow-hard-sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="size-4"><path d="M4 19V6.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M9 19V9.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M14 19v-5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M3 19h18"/></svg></span>
+      AI 产品经理学习地图
+    </a>
+    <nav class="ml-auto flex items-center gap-1 text-sm font-bold whitespace-nowrap">
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/">地图</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/plan.html">学习计划</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/candidates.html">候选池</a>
+    </nav>
   </div>
 </header>
 
-<main class="wrap">
+<main class="mx-auto max-w-3xl px-6 pt-8 pb-16">
+  <div id="detail"><p class="flex items-center gap-2 py-4 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在加载节点…</p></div>
+
   <div id="prereqs"></div>
-  <h2 style="font-size:16px;margin:28px 0 10px">配套资源</h2>
-  <div id="resources"><p class="loading">加载中…</p></div>
-  <h2 style="font-size:16px;margin:28px 0 10px">学完后解锁</h2>
-  <div id="unlocks"><p class="loading">加载中…</p></div>
+
+  <div class="mt-8 flex items-center gap-3">
+    <h2 class="text-base font-extrabold whitespace-nowrap">配套资源</h2>
+    <span class="h-0.5 grow bg-hair"></span>
+  </div>
+  <div id="resources"><p class="flex items-center gap-2 py-4 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在加载资源…</p></div>
+
+  <div class="mt-8 flex items-center gap-3">
+    <h2 class="text-base font-extrabold whitespace-nowrap">学完后解锁</h2>
+    <span class="h-0.5 grow bg-hair"></span>
+  </div>
+  <div id="unlocks"></div>
 </main>
+
+<footer class="bg-ink text-center text-xs text-[#c9d0e3]">
+  <div class="mx-auto max-w-5xl px-6 py-6">
+    资源的 star 与最近推送时间来自 GitHub API 的最近一次同步；标着「可能过时」的是已归档或超过 365 天没推送的仓库。
+  </div>
+</footer>
 
 <script>window.__BOOT__ = __BOOT_JSON__;</script>
 <script type="module" src="/node.js"></script>

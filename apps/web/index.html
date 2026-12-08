@@ -4,53 +4,94 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI 产品经理学习地图</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/tailwind.css">
 </head>
 <body>
-<header class="top">
-  <div class="wrap">
-    <h1>AI 产品经理学习地图</h1>
-    <p class="lede">五层能力、<b>{{nodeCount}}</b> 个学习节点，按依赖关系排出你明天该学什么。资源全部来自 GitHub，每天自动刷新 star 与活跃度——过期的东西会被标出来，而不是悄悄留在那里。</p>
-    <div class="stats">
-      <div class="stat"><b id="s-nodes">{{nodeCount}}</b>学习节点</div>
-      <div class="stat"><b id="s-res">{{resourceCount}}</b>GitHub 资源</div>
-      <div class="stat"><b id="s-done">{{doneCount}}</b>已完成</div>
-      <button class="stat warn as-btn" id="s-stale-btn" aria-expanded="false" aria-controls="stale-panel" title="展开看是哪几个资源"><b id="s-stale">{{staleCount}}</b>可能过时<span class="caret">▾</span></button>
-      <div class="stat"><b id="s-sync" style="font-size:13px;font-weight:500">{{syncedAt}}</b>上次同步</div>
-    </div>
+<!-- 导航：结构照 HyperUI 的 page-header，描边/硬阴影照 Datawhale -->
+<header class="sticky top-0 z-50 border-b-4 border-ink bg-white">
+  <div class="mx-auto flex min-h-16 max-w-5xl items-center gap-5 px-6">
+    <a class="flex items-center gap-2.5 font-extrabold whitespace-nowrap" href="/">
+      <span class="grid size-7 shrink-0 place-items-center border-2 border-ink bg-primary text-white shadow-hard-sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="size-4"><path d="M4 19V6.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M9 19V9.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M14 19v-5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M3 19h18"/></svg></span>
+      AI 产品经理学习地图
+    </a>
+    <nav class="ml-auto flex items-center gap-1 text-sm font-bold whitespace-nowrap">
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/" aria-current="page">地图</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/plan.html">学习计划</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/candidates.html">候选池</a>
+    </nav>
   </div>
 </header>
 
-<main class="wrap">
-  <div class="toolbar">
-    <div class="seg" role="group" aria-label="选择视图">
-      <button data-track="beginner" aria-pressed="false">入门</button>
-      <button data-track="advanced" aria-pressed="false">进阶</button>
-      <button data-track="career" aria-pressed="true">面试与晋升</button>
+<section class="border-b-4 border-ink bg-paper-2">
+  <div class="mx-auto max-w-5xl px-6 pt-10 pb-8">
+    <p class="text-xs font-extrabold tracking-[0.06em] text-primary uppercase">AI Product Manager · Learning Map</p>
+    <h1 class="mt-3 text-3xl font-extrabold tracking-tight text-balance sm:text-4xl">从知道，到能解决真实问题</h1>
+    <p class="mt-3 max-w-2xl text-ink-soft">五层能力、<b class="font-extrabold">{{nodeCount}}</b> 个学习节点，按依赖关系排出你明天该学什么。资源全部来自 GitHub，每天自动刷新 star 与活跃度——过期的东西会被标出来，而不是悄悄留在那里。</p>
+
+    <!-- 统计块照 HyperUI 的 application/stats，改成方形描边 + 硬阴影 -->
+    <div class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <article class="border-2 border-ink bg-white p-4 shadow-hard-sm">
+        <p class="text-xs font-bold tracking-wide text-muted uppercase">学习节点</p>
+        <p class="mt-1 text-3xl font-extrabold tabular-nums" id="s-nodes">{{nodeCount}}</p>
+        <p class="text-xs text-muted">分五层，按依赖排序</p>
+      </article>
+      <article class="border-2 border-ink bg-white p-4 shadow-hard-sm">
+        <p class="text-xs font-bold tracking-wide text-muted uppercase">GitHub 资源</p>
+        <p class="mt-1 text-3xl font-extrabold tabular-nums" id="s-res">{{resourceCount}}</p>
+        <p class="text-xs text-muted">元数据每天刷新</p>
+      </article>
+      <article class="border-2 border-ink bg-white p-4 shadow-hard-sm">
+        <p class="text-xs font-bold tracking-wide text-muted uppercase">已完成</p>
+        <p class="mt-1 text-3xl font-extrabold tabular-nums" id="s-done">{{doneCount}}</p>
+        <p class="text-xs text-muted">你自己的进度</p>
+      </article>
+      <article class="border-2 border-ink bg-warn-bg p-4 shadow-hard-sm">
+        <p class="text-xs font-bold tracking-wide text-warn uppercase">可能过时</p>
+        <p class="mt-1 text-3xl font-extrabold tabular-nums"><span id="s-stale">{{staleCount}}</span></p>
+        <button class="mt-1 border-2 border-ink bg-accent px-2 py-1 text-xs font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="s-stale-btn" aria-expanded="false" aria-controls="stale-panel">看看是哪些</button>
+      </article>
+      <article class="border-2 border-ink bg-white p-4 shadow-hard-sm">
+        <p class="text-xs font-bold tracking-wide text-muted uppercase">上次同步</p>
+        <p class="mt-1 text-lg font-extrabold tabular-nums" id="s-sync">{{syncedAt}}</p>
+        <p class="text-xs text-muted">每天自动跑一次</p>
+      </article>
     </div>
-    <div style="display:flex;gap:8px">
-      <a class="action" href="/plan.html" style="text-decoration:none">生成学习计划 →</a>
-      <a class="action" href="/candidates.html" style="text-decoration:none">待确认候选 →</a>
-      <button class="action" id="btn-sync">立即同步 GitHub</button>
+  </div>
+</section>
+
+<main class="mx-auto max-w-5xl px-6 pb-16">
+  <div class="mt-5 flex flex-wrap items-center gap-3">
+    <!-- 分段控件：靠 aria-pressed 换皮，不需要额外的 JS -->
+    <div class="inline-flex border-2 border-ink bg-white" role="group" aria-label="选择视图">
+      <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-track="beginner" aria-pressed="false">入门</button>
+      <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-track="advanced" aria-pressed="false">进阶</button>
+      <button class="px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-track="career" aria-pressed="true">面试与晋升</button>
+    </div>
+    <div class="ml-auto flex flex-wrap items-center gap-2">
+      <a class="border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/plan.html">生成学习计划</a>
+      <a class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/candidates.html">待确认候选</a>
+      <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="btn-sync">立即同步 GitHub</button>
     </div>
   </div>
 
-  <div class="note" id="track-note">面试与晋升视图：覆盖全部五层，含作品集与面试题。想先打基础可以切到「入门」。</div>
+  <p class="mt-4 border-2 border-hair bg-white px-3 py-2 text-sm text-ink-soft" id="track-note">面试与晋升视图：覆盖全部五层，含作品集与面试题。想先打基础可以切到「入门」。</p>
 
-  <section class="stale-panel" id="stale-panel" hidden>
-    <div class="stale-panel-head">
-      <h2>可能过时的 GitHub 资源</h2>
-      <button class="stale-close" id="stale-close">收起</button>
+  <section class="mt-6 border-2 border-warn bg-warn-bg p-5 shadow-hard-sm" id="stale-panel" hidden>
+    <div class="flex items-center gap-3">
+      <h2 class="text-base font-extrabold">可能过时的 GitHub 资源</h2>
+      <button class="ml-auto border-2 border-ink bg-white px-2 py-1 text-xs font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="stale-close">收起</button>
     </div>
-    <p class="stale-hint">「可能过时」= 仓库已被归档，或超过 365 天没有推送。<b>这不等于不能用</b>——经典材料的价值不会因为一年没人提交就消失。它的意思是：在你把它当成推荐转给别人之前，先自己确认一遍它还对不对得上现在的 AI 环境。</p>
-    <div id="stale-list"><p class="loading">正在读取…</p></div>
+    <p class="mt-2 text-sm text-ink-soft">「可能过时」= 仓库已被归档，或超过 365 天没有推送。<b class="font-bold">这不等于不能用</b>——经典材料的价值不会因为一年没人提交就消失。它的意思是：在你把它当成推荐转给别人之前，先自己确认一遍它还对不对得上现在的 AI 环境。</p>
+    <div id="stale-list" class="mt-3"><p class="flex items-center gap-2 py-2 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在读取…</p></div>
   </section>
 
-  <div id="map"><p class="loading">正在加载地图…</p></div>
+  <div id="map"><p class="flex items-center gap-2 py-4 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在加载地图…</p></div>
 </main>
 
-<footer class="wrap">
-  资源元数据来自 GitHub REST API，star 与推送时间会随同步更新。本页数字由服务端渲染，与 <code>/api/map</code> 和数据库一致。
+<footer class="bg-ink text-center text-xs text-[#c9d0e3]">
+  <div class="mx-auto max-w-5xl px-6 py-6">
+    资源元数据来自 GitHub REST API，star 与推送时间会随同步更新。本页数字由服务端渲染，与 <code class="text-white">/api/map</code> 和数据库一致。
+  </div>
 </footer>
 
 <script>window.__BOOT__ = __BOOT_JSON__;</script>

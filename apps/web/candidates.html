@@ -3,31 +3,51 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>待确认候选 · AI 产品经理学习地图</title>
-<link rel="stylesheet" href="/style.css">
+<title>候选池 · AI 产品经理学习地图</title>
+<link rel="stylesheet" href="/tailwind.css">
 </head>
 <body>
-<header class="top">
-  <div class="wrap">
-    <p style="margin:0 0 10px"><a href="/">← 返回地图</a></p>
-    <h1>候选资源</h1>
-    <p class="lede">每天自动从 GitHub 搜索新仓库并打分。<b>分数只用于排序，不构成入库许可</b>——任何资源都必须由你点「确认收录」才会进入地图。</p>
-    <div class="toolbar" style="margin-bottom:0">
-      <span style="font-size:13px;color:var(--ink-soft)" id="counts"></span>
-      <button class="action" id="btn-discover">发现新仓库</button>
-    </div>
+<header class="sticky top-0 z-50 border-b-4 border-ink bg-white">
+  <div class="mx-auto flex min-h-16 max-w-5xl items-center gap-5 px-6">
+    <a class="flex items-center gap-2.5 font-extrabold whitespace-nowrap" href="/">
+      <span class="grid size-7 shrink-0 place-items-center border-2 border-ink bg-primary text-white shadow-hard-sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="size-4"><path d="M4 19V6.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M9 19V9.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M14 19v-5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M3 19h18"/></svg></span>
+      AI 产品经理学习地图
+    </a>
+    <nav class="ml-auto flex items-center gap-1 text-sm font-bold whitespace-nowrap">
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/">地图</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/plan.html">学习计划</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/candidates.html" aria-current="page">候选池</a>
+    </nav>
   </div>
 </header>
 
-<main class="wrap">
-  <div class="note" id="hint">评分 = 0.5×log 星标 + 0.3×新鲜度 + 0.2×主题匹配。≥0.75 建议收录，0.55–0.75 待观察，更低直接标记不建议。</div>
-  <div id="list"><p class="loading">加载中…</p></div>
+<section class="border-b-4 border-ink bg-paper-2">
+  <div class="mx-auto max-w-5xl px-6 pt-10 pb-8">
+    <p class="text-xs font-extrabold tracking-[0.06em] text-primary uppercase">Discovery</p>
+    <h1 class="mt-3 text-3xl font-extrabold tracking-tight sm:text-4xl">候选资源池</h1>
+    <p class="mt-3 max-w-2xl text-ink-soft">发现任务搜到的仓库先落在这里，按 star 与活跃度打分排序。<b class="font-bold">机器只负责排序，收录与否由你点</b>——「建议收录」不等于已经入库。</p>
+    <div class="mt-6 flex flex-wrap items-center gap-3">
+      <span class="text-sm text-muted" id="counts"></span>
+      <button class="ml-auto border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="btn-discover">发现新仓库</button>
+    </div>
+  </div>
+</section>
 
-  <section class="sync-card">
-    <button class="disclosure" id="sync-toggle" aria-expanded="false">同步记录（最近 20 次）</button>
-    <div id="sync-runs" hidden></div>
+<main class="mx-auto max-w-5xl px-6 pb-16">
+  <p class="mt-5 text-sm text-ink-soft" id="hint">发现任务用的是 GitHub 搜索接口，和元数据同步不是同一个额度池：跑发现不会消耗刷新 star 的额度。</p>
+  <div id="list" class="mt-4"><p class="flex items-center gap-2 py-4 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在加载候选…</p></div>
+
+  <section class="mt-10 border-t-4 border-ink pt-4">
+    <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="sync-toggle" aria-expanded="false">同步记录（最近 20 次）</button>
+    <div id="sync-runs" class="mt-3" hidden></div>
   </section>
 </main>
+
+<footer class="bg-ink text-center text-xs text-[#c9d0e3]">
+  <div class="mx-auto max-w-5xl px-6 py-6">
+    「已拒绝」的仓库不会再进入候选池。想要它回来，得先在数据库里改掉那条判定——这是故意的，避免同一批噪音反复出现。
+  </div>
+</footer>
 
 <script>window.__BOOT__ = __BOOT_JSON__;</script>
 <script type="module" src="/candidates.js"></script>

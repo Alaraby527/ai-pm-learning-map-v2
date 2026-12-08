@@ -60,7 +60,7 @@ function staleItem(r) {
     <article class="stale-item">
       <div class="stale-item-head">
         <a href="${esc(r.url)}" target="_blank" rel="noreferrer noopener">${esc(r.full_name)}</a>
-        <span class="tag stale">${esc(reason)}</span>
+        <span class="badge badge-soft badge-error">${esc(reason)}</span>
       </div>
       <p class="stale-meta">${esc(r.title)}</p>
       <p class="stale-meta">${esc(stars)} · 最近推送 ${esc(dateOnly(r.pushed_at))} · 元数据同步于 ${esc(dateOnly(r.synced_at))}</p>
@@ -72,7 +72,7 @@ function renderStale() {
   const items = state.staleItems ?? [];
   $('#stale-list').innerHTML = items.length
     ? items.map(staleItem).join('')
-    : '<p class="loading">当前没有过时资源。</p>';
+    : '<p class="empty">当前没有过时资源。</p>';
 }
 
 async function toggleStale() {
@@ -85,7 +85,7 @@ async function toggleStale() {
     renderStale();
     return;
   }
-  $('#stale-list').innerHTML = '<p class="loading">正在读取…</p>';
+  $('#stale-list').innerHTML = '<p class="muted-row"><span class="loading loading-spinner loading-sm"></span>正在读取…</p>';
   try {
     const res = await fetch('/api/resources?stale=1');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -93,25 +93,32 @@ async function toggleStale() {
     state.staleItems = data.items ?? [];
     renderStale();
   } catch (err) {
-    $('#stale-list').innerHTML = `<p class="loading err">读取失败：${esc(err.message)}</p>`;
+    $('#stale-list').innerHTML = `<p class="muted-row err">读取失败：${esc(err.message)}</p>`;
   }
 }
 
 function nodeCard(n) {
   const status = STATUSES.includes(n.status) ? n.status : 'todo';
+  // 状态与权重放右上角当徽章：一眼扫过去能分清「必学/选学」和「做没做」，不用逐字读。
+  const tags = [
+    `<span class="badge ${n.depth === 'optional' ? 'badge-soft' : 'badge-neutral'}">${n.depth === 'core' ? '必学' : '选学'}</span>`,
+    status === 'done' ? '<span class="badge badge-accent">已完成</span>' : '',
+  ]
+    .filter(Boolean)
+    .join('');
   return `
     <article class="node ${status === 'done' ? 'done' : ''}" data-node="${esc(n.id)}">
       <div class="node-head">
         <div>
-          <h3 class="node-title"><a href="/node.html?id=${encodeURIComponent(n.id)}" style="color:inherit">${esc(n.title)}</a></h3>
+          <h3 class="node-title"><a href="/node.html?id=${encodeURIComponent(n.id)}">${esc(n.title)}</a></h3>
           <p class="node-summary">${esc(n.summary)}</p>
         </div>
+        <div class="node-tags">${tags}</div>
       </div>
       <div class="node-foot">
-        <span>${n.est_minutes} 分钟</span>
-        <span class="tag ${n.depth === 'optional' ? 'optional' : ''}">${n.depth === 'core' ? '必学' : '选学'}</span>
-        <span>${n.resource_count} 个资源</span>
-        <div class="progress" data-progress="${esc(n.id)}">
+        <span class="meta">${n.est_minutes} 分钟</span>
+        <span class="meta">${n.resource_count} 个资源</span>
+        <div class="statuses" data-progress="${esc(n.id)}">
           ${STATUSES.map(
             (s) => `<button data-status="${s}" aria-pressed="${s === status}">${STATUS_LABELS[s]}</button>`
           ).join('')}
@@ -129,21 +136,21 @@ function render() {
     .filter((l) => l.nodes.length > 0)
     .map(
       (l) => `
-      <section class="layer">
+      <section class="layer" data-layer="${esc(l.id)}">
         <div class="layer-head">
           <span class="layer-ord">L${l.ordinal}</span>
           <h2>${esc(l.title)}</h2>
         </div>
         <div class="layer-meta">
-          <span><em>入口条件</em> · ${esc(l.entry_criteria)}</span>
-          <span><em>出口产物</em> · ${esc(l.exit_artifact)}</span>
+          <span><em>入口条件</em>· ${esc(l.entry_criteria)}</span>
+          <span><em>出口产物</em>· ${esc(l.exit_artifact)}</span>
         </div>
-        ${l.nodes.map(nodeCard).join('')}
+        <div class="nodes">${l.nodes.map(nodeCard).join('')}</div>
       </section>`
     )
     .join('');
 
-  $('#map').innerHTML = html || '<p class="loading">这个视图下还没有节点。</p>';
+  $('#map').innerHTML = html || '<p class="empty">这个视图下还没有节点。</p>';
 }
 
 async function loadMap() {
@@ -155,9 +162,10 @@ async function loadMap() {
 
 /** plan.md 第 4 层的约定：加载失败要显示错误条，并且能重试，而不是留一块空白。 */
 function showError(message) {
+  // .loading 现在是 flex + gap，按钮的间距由它给，不需要内联 style。
   $('#map').innerHTML = message
-    ? `<p class="loading err">${esc(message)}<button class="action" data-retry style="margin-left:10px">重试</button></p>`
-    : '<p class="loading">正在加载地图…</p>';
+    ? `<p class="muted-row err">${esc(message)}<button class="btn btn-sm btn-soft" data-retry>重试</button></p>`
+    : '<p class="muted-row"><span class="loading loading-spinner loading-sm"></span>正在加载地图…</p>';
 }
 
 async function reload() {

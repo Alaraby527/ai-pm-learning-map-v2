@@ -1,0 +1,186 @@
+/*
+ * Tailwind 的输入文件。它只在「改完页面」后由工具链编译一次，产物是同目录的 tailwind.css。
+ *
+ * 编译方式（工具链装在 .run/build/node_modules 里，不进仓库）：
+ *   .run/build/node_modules/.bin/tailwindcss -i "$PWD/apps/web/tailwind.src.css" -o "$PWD/apps/web/tailwind.css" --minify
+ *
+ * 运行时仍然零依赖：浏览器只拿到 tailwind.css 这个静态文件，不跑 npm、不跑构建、不连 CDN。
+ */
+@import "tailwindcss";
+
+/* 只扫这两类来源。新增页面或改了 JS 里的类名之后，必须重新编译一次，否则新类名不会出现在产物里。 */
+@source "./*.html";
+@source "./*.js";
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
+
+  /* 藏青 + 蓝 + 明黄，取自 Datawhale 站点真实用色 */
+  --color-ink: #0a123d;
+  --color-ink-soft: #2e3854;
+  --color-muted: #5d6886;
+  --color-hair: #c6d3ee;
+  --color-paper: #f7f9fd;
+  --color-paper-2: #eef4ff;
+
+  --color-primary: #0055ff;
+  --color-primary-strong: #0044cc;
+  --color-accent: #ffc53d;
+  --color-warn: #b45309;
+  --color-warn-bg: #fff5e6;
+  --color-danger: #d92d20;
+  --color-success: #03a06a;
+
+  /* 五个能力层各自的颜色，只用在地图左侧那条色带上 */
+  --color-l1: #0055ff;
+  --color-l2: #20aeb6;
+  --color-l3: #7c3aed;
+  --color-l4: #fc8327;
+  --color-l5: #e11d48;
+
+  /* 硬阴影：0 模糊、实心偏移，Datawhale 卡片就是这一手 */
+  --shadow-hard: 4px 4px 0 0 var(--color-ink);
+  --shadow-hard-sm: 3px 3px 0 0 var(--color-ink);
+  --shadow-hard-accent: 3px 3px 0 0 var(--color-accent);
+}
+
+@layer base {
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+  /* 计划页的每日容量条用原生 progress，这样宽度由 value/max 决定，不需要内联 style */
+  progress {
+    appearance: none;
+    width: 100%;
+    height: 0.45rem;
+    border: 1px solid var(--color-hair);
+    background: var(--color-paper-2);
+  }
+  progress::-webkit-progress-bar { background: var(--color-paper-2); }
+  progress::-webkit-progress-value { background: var(--color-primary); }
+  progress::-moz-progress-bar { background: var(--color-primary); }
+}
+
+/*
+ * 组件层：给「由 JS 拼出来、HTML 里看不到」的那部分片段用。
+ * 页面骨架（导航、首屏、统计条、页脚）是把 HyperUI（MIT, Copyright (c) Mark Mead）
+ * 的 markup 直接抄进 HTML 的；这一层只负责 index.js / plan.js / node.js / candidates.js
+ * 生成的片段，全部用 @apply 组合 Tailwind 的工具类，编译一次就固化进产物。
+ */
+@layer components {
+  /* 层：左侧色带靠 data-layer 给变量，五个层色只在 @theme 里定义一次 */
+  .layer { @apply mt-8 border-t-4 border-ink pt-6; }
+  [data-layer="foundation"] { --layer: var(--color-l1); }
+  [data-layer="ai-basics"] { --layer: var(--color-l2); }
+  [data-layer="ai-design"] { --layer: var(--color-l3); }
+  [data-layer="eval-engineering"] { --layer: var(--color-l4); }
+  [data-layer="shipping"] { --layer: var(--color-l5); }
+  .layer-head { @apply flex flex-wrap items-center gap-3; }
+  .layer-ord { @apply grid size-8 place-items-center border-2 border-ink bg-paper-2 text-sm font-extrabold tabular-nums; }
+  .layer-title { @apply text-lg font-extrabold tracking-tight; }
+  .layer-meta { @apply mt-2 text-xs text-muted; }
+
+  /* 节点卡 */
+  .nodes { @apply mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3; }
+  .node { @apply block border-2 border-ink border-l-4 bg-white p-4 shadow-hard-sm transition; }
+  .node { border-left-width: 5px; border-left-color: var(--layer, var(--color-ink)); }
+  .node:hover { @apply -translate-x-0.5 -translate-y-0.5 shadow-hard; }
+  .node.done { background: #fffdf2; @apply shadow-hard-accent; }
+  .node-head { @apply flex items-start justify-between gap-3; }
+  .node-title { @apply text-base leading-snug font-extrabold; }
+  .node-summary { @apply mt-1.5 text-sm text-ink-soft; }
+  .node-tags { @apply flex shrink-0 flex-wrap justify-end gap-1.5; }
+  .node-foot { @apply mt-3 flex flex-wrap items-center gap-3 border-t border-hair pt-3; }
+  .meta { @apply text-[11px] text-muted; }
+
+  /* 标签用两种：.tag（地图页）与 .badge（表格页） */
+  .tag { @apply inline-block border-2 border-ink bg-ink px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap text-white; }
+  .tag.optional { @apply border-hair bg-white text-muted; }
+  .tag.done { @apply bg-accent text-ink; }
+  .tag.stale { @apply border-dashed border-danger bg-white text-danger; }
+  .badge { @apply inline-block border-2 border-hair bg-white px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap text-ink-soft; }
+  .badge-soft { @apply bg-paper-2; }
+  .badge-error, .rejected { @apply border-danger bg-white text-danger; }
+  .badge-success, .accepted { @apply border-success bg-white text-success; }
+  .badge-warning { @apply border-warn bg-warn-bg text-warn; }
+  .badge-required { @apply inline-block border-2 border-ink bg-ink px-1.5 py-0.5 text-[11px] font-bold text-white; }
+  .badge-optional { @apply inline-block border-2 border-hair bg-white px-1.5 py-0.5 text-[11px] font-bold text-muted; }
+
+  /* 按钮 */
+  .btn { @apply inline-block border-2 border-ink bg-white px-2.5 py-1 text-xs font-bold whitespace-nowrap shadow-hard-sm transition; }
+  .btn:hover { @apply translate-x-0.5 translate-y-0.5 shadow-none; }
+  .btn-primary { @apply bg-primary text-white; }
+  .btn-error { @apply text-danger; }
+  .btn-soft { @apply bg-paper-2; }
+  .btn-xs { @apply px-2 py-0.5 text-[11px]; }
+  .action { @apply inline-block border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm transition; }
+  .action:hover { @apply translate-x-0.5 translate-y-0.5 shadow-none; }
+  .row-actions { @apply flex flex-wrap gap-1.5; }
+
+  /* 三态进度按钮组：index.js 用 div.progress，node.js 用 .statuses */
+  div.progress, .statuses { @apply inline-flex border-2 border-ink bg-white; }
+  div.progress button, .statuses button { @apply border-r border-hair px-3 py-1 text-xs font-bold text-ink-soft transition; }
+  div.progress button:last-child, .statuses button:last-child { @apply border-r-0; }
+  div.progress button:hover, .statuses button:hover { @apply bg-paper-2; }
+  div.progress button[aria-pressed="true"], .statuses button[aria-pressed="true"] { @apply bg-ink text-white; }
+  div.progress button[data-status="done"][aria-pressed="true"],
+  .statuses button[data-status="done"][aria-pressed="true"] { @apply bg-accent text-ink; }
+  .spaced { @apply mt-4; }
+
+  /* 表格：外层 .table-wrap 负责描边与横向滚动 */
+  .table-wrap { @apply mt-3 overflow-x-auto border-2 border-ink bg-white; }
+  .table { @apply min-w-full divide-y-2 divide-hair text-sm; }
+  .table th { @apply px-3 py-2 text-left text-[11px] font-bold tracking-wide whitespace-nowrap text-muted uppercase; }
+  .table td { @apply px-3 py-2 align-top; }
+  .table-zebra tbody tr:hover { @apply bg-paper; }
+  .num { @apply text-right tabular-nums; }
+  .nowrap { @apply whitespace-nowrap; }
+  .sub { @apply text-[11px] leading-snug text-muted; }
+  .table-note { @apply mt-2 text-[11px] text-muted; }
+
+  /* 空态 / 提示 / 错误 / 加载 */
+  .empty { @apply border-2 border-dashed border-hair bg-white px-4 py-6 text-center text-sm text-muted; }
+  .note { @apply border-2 border-hair bg-paper-2 px-3 py-2 text-sm text-ink-soft; }
+  .err { @apply text-danger; }
+  .muted-row { @apply flex flex-wrap items-center gap-2 py-3 text-sm text-muted; }
+  .loading { @apply flex flex-wrap items-center gap-2 py-3 text-sm text-muted; }
+
+  /* 节点详情页 */
+  .crumb { @apply text-xs font-extrabold tracking-[0.06em] text-primary uppercase; }
+  .lede { @apply mt-3 text-ink-soft; }
+  .stats { @apply mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4; }
+  .stat { @apply border-2 border-ink bg-white px-3 py-2 text-xs text-muted; }
+  .stat b { @apply block text-lg font-extrabold text-ink tabular-nums; }
+  .section-title { @apply flex items-center gap-2 text-base font-extrabold; }
+  .count-chip { @apply border-2 border-ink bg-accent px-1.5 text-xs font-bold text-ink; }
+  .req { @apply mt-2 space-y-1.5 text-sm; }
+  .req li { @apply flex flex-wrap items-baseline gap-1; }
+  .req li::before { content: "▶"; @apply mr-1.5 text-[10px] text-primary; }
+  .who { @apply text-[11px] text-muted; }
+
+  /* 过时资源抽屉 */
+  .stale-item { @apply border-2 border-warn bg-white p-3; }
+  .stale-item + .stale-item { @apply mt-2; }
+  .stale-meta { @apply mt-1 text-xs text-muted; }
+
+  /* 计划页的每一天 */
+  .day { @apply border-2 border-ink bg-white p-4 shadow-hard-sm; }
+  .day + .day { @apply mt-4; }
+  .day-head { @apply flex flex-wrap items-center gap-3; }
+  .day-num { @apply border-2 border-ink bg-ink px-2 py-0.5 text-xs font-extrabold text-white; }
+  .day-bar { @apply w-40; }
+  .day-total { @apply text-xs text-muted tabular-nums; }
+  .plan-item { @apply mt-3 flex items-start gap-3 border-t border-hair pt-3; }
+  .plan-item .t { @apply font-bold; }
+  .plan-item .w { @apply mt-0.5 text-xs text-muted; }
+  .plan-item .m { @apply ml-auto shrink-0 text-xs font-bold text-muted tabular-nums; }
+}

@@ -31,11 +31,13 @@ function render(plan) {
   }
 
   $('#plan').innerHTML = plan.days
-    .map(
-      (d) => `
+    .map((d) => {
+      // 容量条：一眼看出这天是排满了还是有大块空白。单节点超容量时封顶 100%，不画成越界。
+      return `
       <section class="day">
         <div class="day-head">
           <span class="day-num">DAY ${d.day}</span>
+          <span class="day-bar"><progress class="progress progress-primary" value="${d.totalMinutes}" max="${plan.capacity}"></progress></span>
           <span class="day-total">${d.totalMinutes} / ${plan.capacity} 分钟</span>
         </div>
         ${d.nodes
@@ -43,15 +45,15 @@ function render(plan) {
             (n) => `
           <div class="plan-item">
             <div>
-              <div class="t"><a href="/node.html?id=${encodeURIComponent(n.id)}" style="color:inherit">${esc(n.title)}</a></div>
+              <div class="t"><a href="/node.html?id=${encodeURIComponent(n.id)}">${esc(n.title)}</a></div>
               <div class="w">${esc(n.why)}</div>
             </div>
             <span class="m">${n.est_minutes}′</span>
           </div>`
           )
           .join('')}
-      </section>`
-    )
+      </section>`;
+    })
     .join('');
 }
 
@@ -85,11 +87,11 @@ document.addEventListener('click', async (e) => {
   try {
     await load();
   } catch (err) {
-    $('#plan').innerHTML = `<p class="loading err">${esc(err.message)}</p>`;
+    $('#plan').innerHTML = `<p class="muted-row err">${esc(err.message)}</p>`;
   }
 });
 
 syncPressed();
 load().catch((err) => {
-  $('#plan').innerHTML = `<p class="loading err">${esc(err.message)}</p>`;
+  $('#plan').innerHTML = `<p class="muted-row err">${esc(err.message)}</p>`;
 });
