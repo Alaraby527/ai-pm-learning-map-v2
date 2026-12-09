@@ -867,11 +867,12 @@ export function searchWikiDocs(db, { q = '', section = '', limit = 30 } = {}) {
   });
 }
 
-export function listAllWikiDocs(db, { limit = 400 } = {}) {
+export function listAllWikiDocs(db, { section = '', limit = 400 } = {}) {
   ensureWiki(db);
-  return db
-    .prepare('SELECT path, section, title, chars FROM wiki_docs ORDER BY section, title LIMIT ?')
-    .all(limit);
+  const sql = section
+    ? 'SELECT path, section, title, chars FROM wiki_docs WHERE section = ? ORDER BY section, title LIMIT ?'
+    : 'SELECT path, section, title, chars FROM wiki_docs ORDER BY section, title LIMIT ?';
+  return section ? db.prepare(sql).all(section, limit) : db.prepare(sql).all(limit);
 }
 
 /**

@@ -250,12 +250,15 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       const section = searchParams.get('section') ?? '';
       const raw = Number(searchParams.get('limit') ?? 60);
       const limit = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 200) : 60;
+      const items = q ? searchWikiDocs(db, { q, section, limit }) : listAllWikiDocs(db, { section, limit });
       return json(res, 200, {
-        count: countWikiRows(db).wiki_docs,
+        // count 是「这次真正返回给你的条数」—— 以前它恒等于全库总数，搜索 47 条却报 197，前端没法用
+        count: items.length,
+        total: countWikiRows(db).wiki_docs,
         sections: listWikiSections(db),
         q,
         section,
-        items: q ? searchWikiDocs(db, { q, section, limit }) : listAllWikiDocs(db, { limit }),
+        items,
       });
     }
 

@@ -278,10 +278,26 @@ async function layerWiki() {
   check('wiki', '文内相对链接已改写成站内阅读页', inSite >= 1000, `${inSite} 条站内链接 / ${outLinks} 条外链`);
 
   const list = await get('/api/wiki');
-  check('wiki', '/api/wiki 总数 == 数据库', list.status === 200 && list.body.count === docs, `api=${list.body?.count} db=${docs}`);
+  check('wiki', '/api/wiki 全库总数 == 数据库', list.status === 200 && list.body.total === docs, `total=${list.body?.total} db=${docs}`);
+  check('wiki', '/api/wiki 默认返回的条数 == items 长度', list.body.count === list.body.items.length, `count=${list.body?.count} items=${list.body?.items?.length}`);
   check('wiki', '分区覆盖 6 个目录', (list.body?.sections ?? []).length >= 5, JSON.stringify(list.body?.sections ?? []));
   const hit = await get('/api/wiki?q=' + encodeURIComponent('幻觉'));
   check('wiki', '搜索「幻觉」能命中且带摘要', hit.body.items.length >= 2 && hit.body.items.every((i) => i.snippet), `${hit.body.items.length} 条`);
+  const bySection = await get('/api/wiki?section=04-interview&limit=200');
+  check(
+    'wiki',
+    '按分区筛选真的生效（不是收了参数不用）',
+    bySection.body.items.length >= 20 && bySection.body.items.every((i) => i.section === '04-interview'),
+    `04-interview=${bySection.body.items.length} 条，混入别的分区 ${bySection.body.items.filter((i) => i.section !== '04-interview').length} 条`
+  );
+  check('wiki', 'count 等于本次返回的条数（不是全库总数）', bySection.body.count === bySection.body.items.length && bySection.body.total === docs, `count=${bySection.body.count} total=${bySection.body.total} docs=${docs}`);
+  const narrow = await get('/api/wiki?q=' + encodeURIComponent('PRD') + '&section=04-interview&limit=200');
+  check(
+    'wiki',
+    '关键词与分区叠加后命中更少',
+    narrow.body.items.length >= 1 && narrow.body.items.every((i) => i.section === '04-interview') && narrow.body.items.length < (await get('/api/wiki?q=' + encodeURIComponent('PRD') + '&limit=200')).body.items.length,
+    `${narrow.body.items.length} 条（仅 04-interview）`
+  );
   const missQ = await get('/api/wiki?q=' + encodeURIComponent('这两个字一定不在知识库里'));
   check('wiki', '搜不到时给空列表而不是报错', missQ.status === 200 && missQ.body.items.length === 0, `status=${missQ.status}`);
 
