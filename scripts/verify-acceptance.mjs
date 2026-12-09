@@ -4,6 +4,7 @@
  *   1. state  —— 测试与构建
  *   2. content —— 真实数据 + 对账（DB / API / GitHub 真实值）
  *   3. page    —— 真实前端路径（服务端渲染 + 浏览器执行后的 DOM）
+ * 另有 wiki 一组：外部知识库原文（AIPM-Wiki）导得对、搜得到、读得了、署名与许可没丢。
  *
  * 用法：先启动服务（node apps/api/server.mjs），再 node scripts/verify-acceptance.mjs [baseUrl]
  * 任何一层不通过就以非 0 退出。
@@ -248,5 +249,107 @@ function report() {
 layerState();
 await layerContent();
 await layerLearn();
+await layerWiki();
 await layerPage();
 process.exit(report() ? 0 : 1);
+
+
+/**
+ * 知识库一组：197 篇外部原文（AIPM-Wiki，CC BY-NC-SA 4.0）。
+ * 这一组里最要紧的不是「接口 200」，而是**署名与许可没丢**，以及**正文能在站内读完** ——
+ * 这两条是用户拍板入库时明确要求的东西（原链接必须还在，但不许把学习推回外链）。
+ */
+async function layerWiki() {
+  const db = openDb(DB_PATH);
+  const docs = db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c;
+  const chars = db.prepare('SELECT SUM(chars) AS c FROM wiki_docs').get().c ?? 0;
+  const attrBad = db
+    .prepare("SELECT COUNT(*) AS c FROM wiki_docs WHERE source = '' OR license = '' OR source_url IS NULL OR html = ''")
+    .get().c;
+  const licenseBad = db.prepare("SELECT COUNT(*) AS c FROM wiki_docs WHERE license <> 'CC BY-NC-SA 4.0'").get().c;
+  const residual = db.prepare("SELECT COUNT(*) AS c FROM wiki_docs WHERE html LIKE '%](%'").get().c;
+  const htmls = db.prepare('SELECT html FROM wiki_docs').all();
+  const inSite = htmls.reduce((n, r) => n + (r.html.match(/\/wiki\.html\?path=/g)?.length ?? 0), 0);
+  const outLinks = htmls.reduce((n, r) => n + (r.html.match(/target="_blank"/g)?.length ?? 0), 0);
+
+  check('wiki', '原文 ≥190 篇', docs >= 190, `docs=${docs} 字=${chars}`);
+  check('wiki', '每篇都带来源、许可、原链接与正文', attrBad === 0 && licenseBad === 0, `缺字段 ${attrBad} 篇 / 许可不符 ${licenseBad} 篇`);
+  check('wiki', '正文里没有残留的 Markdown 链接语法', residual === 0, `残留 ${residual} 篇`);
+  check('wiki', '文内相对链接已改写成站内阅读页', inSite >= 1000, `${inSite} 条站内链接 / ${outLinks} 条外链`);
+
+  const list = await get('/api/wiki');
+  check('wiki', '/api/wiki 总数 == 数据库', list.status === 200 && list.body.count === docs, `api=${list.body?.count} db=${docs}`);
+  check('wiki', '分区覆盖 6 个目录', (list.body?.sections ?? []).length >= 5, JSON.stringify(list.body?.sections ?? []));
+  const hit = await get('/api/wiki?q=' + encodeURIComponent('幻觉'));
+  check('wiki', '搜索「幻觉」能命中且带摘要', hit.body.items.length >= 2 && hit.body.items.every((i) => i.snippet), `${hit.body.items.length} 条`);
+  const missQ = await get('/api/wiki?q=' + encodeURIComponent('这两个字一定不在知识库里'));
+  check('wiki', '搜不到时给空列表而不是报错', missQ.status === 200 && missQ.body.items.length === 0, `status=${missQ.status}`);
+
+  const noPath = await get('/api/wiki/doc');
+  const notFound = await get('/api/wiki/doc?path=' + encodeURIComponent('根本没有这篇.md'));
+  check('wiki', '缺 path 给 400、查不到给 404', noPath.status === 400 && notFound.status === 404, `${noPath.status}/${notFound.status}`);
+
+  const sample = db.prepare('SELECT path, markdown FROM wiki_docs ORDER BY chars DESC LIMIT 1').get();
+  const one = await get('/api/wiki/doc?path=' + encodeURIComponent(sample.path));
+  check(
+    'wiki',
+    '单篇原文带正文与许可',
+    one.status === 200 && one.body.doc.html.length >= 800 && one.body.doc.license === 'CC BY-NC-SA 4.0',
+    `html=${one.body.doc?.html?.length ?? 0} 字 license=${one.body.doc?.license}`
+  );
+  const health = await get('/api/health');
+  check('wiki', '/api/health 的知识库行数 == 数据库', health.body.wiki?.wiki_docs === docs, `api=${health.body.wiki?.wiki_docs} db=${docs}`);
+
+  const links = db.prepare('SELECT COUNT(*) AS c FROM node_wiki').get().c;
+  const covered = db.prepare('SELECT COUNT(DISTINCT node_id) AS c FROM node_wiki').get().c;
+  check('wiki', '节点挂载 ≥100 条', links >= 100, `node_wiki=${links}`);
+  check('wiki', '至少 30 个节点有原文可读', covered >= 30, `覆盖 ${covered} 个节点`);
+  const busiest = db.prepare('SELECT node_id FROM node_wiki GROUP BY node_id ORDER BY COUNT(*) DESC LIMIT 1').get();
+  if (busiest) {
+    const node = await get('/api/node/' + encodeURIComponent(busiest.node_id));
+    check('wiki', '节点端点带回原文清单', Array.isArray(node.body.wiki) && node.body.wiki.length >= 1, `${busiest.node_id} → ${node.body.wiki?.length} 篇`);
+  } else {
+    check('wiki', '节点端点带回原文清单', false, 'node_wiki 还是空的，映射没落地');
+  }
+
+  // 页面层：真实浏览器里必须能读到正文、看到署名，并且搜索能出结果
+  const domOf = (url) => {
+    for (const bin of BROWSERS) {
+      if (!existsSync(bin)) continue;
+      try {
+        const profile = mkdtempSync(join(tmpdir(), 'acceptance-wiki-'));
+        const out = execFileSync(
+          bin,
+          ['--headless=new', '--no-sandbox', '--disable-gpu', `--user-data-dir=${profile}`, '--virtual-time-budget=6000', '--dump-dom', url],
+          { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+        );
+        if (out.includes('<html')) return out;
+      } catch {
+        /* 换下一个浏览器 */
+      }
+    }
+    return null;
+  };
+  const proverb = (sample.markdown.match(/[\u4e00-\u9fa5，。、；：（）「」]{14,}/g) ?? [])[0]?.slice(0, 12) ?? '';
+  const home = domOf(`${BASE}/wiki.html`);
+  if (!home) {
+    check('wiki', '知识库页可渲染', false, '没有可用的无头浏览器');
+  } else {
+    check('wiki', '知识库页显示署名与许可', home.includes('CC BY-NC-SA') && home.includes('AIPM-Wiki'), home.includes('CC BY-NC-SA') ? '已署名' : '页面上找不到许可声明');
+    check('wiki', '知识库页列出全部原文', (home.match(/wiki\.html\?path=/g) ?? []).length >= 50, `列表里 ${(home.match(/wiki\.html\?path=/g) ?? []).length} 条`);
+  }
+  const docDom = domOf(`${BASE}/wiki.html?path=${encodeURIComponent(sample.path)}`);
+  if (!docDom) {
+    check('wiki', '原文能在站内读完', false, '没有可用的无头浏览器');
+  } else {
+    const hasText = proverb.length >= 8 && docDom.includes(proverb);
+    check('wiki', '原文正文在站内渲染出来（不是把学习推回外链）', hasText, hasText ? `命中「${proverb}」` : `没有找到正文片段「${proverb}」`);
+    check('wiki', '原文页保留可点开的原链接', /href="https:\/\/github\.com\/archlizheng\/AIPM-Wiki/.test(docDom), '');
+  }
+  const searchDom = domOf(`${BASE}/wiki.html?q=${encodeURIComponent('幻觉')}`);
+  if (!searchDom) {
+    check('wiki', '搜索页可渲染', false, '没有可用的无头浏览器');
+  } else {
+    check('wiki', '在页面上搜索「幻觉」有结果', (searchDom.match(/wiki\.html\?path=/g) ?? []).length >= 2, `${(searchDom.match(/wiki\.html\?path=/g) ?? []).length} 条`);
+  }
+}

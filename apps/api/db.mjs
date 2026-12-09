@@ -752,3 +752,162 @@ export function countLearnRows(db, { today = todayStr() } = {}) {
     due_today: db.prepare('SELECT COUNT(*) AS c FROM review_card WHERE substr(due_at,1,10) <= ?').get(today).c,
   };
 }
+
+// ── 外部知识库原文（AIPM-Wiki，CC BY-NC-SA 4.0）─────────────────────────
+// 为什么表在这里建而不是写进 SCHEMA：这批数据是可选的（没有它站点照常跑），
+// 而且导入脚本可以随时重跑。用 WeakSet 保证「每个 db 句柄只建一次」，
+// 这样 :memory: 的测试库也能直接用。
+const WIKI_SCHEMA = `
+CREATE TABLE IF NOT EXISTS wiki_docs (
+  id INTEGER PRIMARY KEY,
+  path TEXT NOT NULL UNIQUE,
+  section TEXT NOT NULL,
+  title TEXT NOT NULL,
+  chars INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  license TEXT NOT NULL,
+  source_url TEXT,
+  markdown TEXT NOT NULL,
+  html TEXT NOT NULL,
+  imported_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wiki_section ON wiki_docs(section);
+CREATE TABLE IF NOT EXISTS node_wiki (
+  node_id TEXT NOT NULL,
+  doc_id INTEGER NOT NULL,
+  note TEXT,
+  PRIMARY KEY (node_id, doc_id)
+);
+CREATE INDEX IF NOT EXISTS idx_node_wiki_doc ON node_wiki(doc_id);
+`;
+const wikiReady = new WeakSet();
+function ensureWiki(db) {
+  if (!wikiReady.has(db)) {
+    db.exec(WIKI_SCHEMA);
+    wikiReady.add(db);
+  }
+}
+
+export function countWikiRows(db) {
+  ensureWiki(db);
+  return {
+    wiki_docs: db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c,
+    node_wiki: db.prepare('SELECT COUNT(*) AS c FROM node_wiki').get().c,
+  };
+}
+
+export function listWikiSections(db) {
+  ensureWiki(db);
+  return db.prepare('SELECT section, COUNT(*) AS count FROM wiki_docs GROUP BY section ORDER BY section').all();
+}
+
+export function listWikiDocsForNode(db, nodeId) {
+  ensureWiki(db);
+  return db
+    .prepare(
+      `SELECT d.path, d.section, d.title, d.chars, d.source, d.license, d.source_url AS sourceUrl, nw.note
+         FROM node_wiki nw JOIN wiki_docs d ON d.id = nw.doc_id
+        WHERE nw.node_id = ? ORDER BY d.section, d.title`
+    )
+    .all(nodeId);
+}
+
+export function getWikiDoc(db, path) {
+  ensureWiki(db);
+  const doc = db
+    .prepare(
+      `SELECT id, path, section, title, chars, source, license, source_url AS sourceUrl, html, imported_at AS importedAt
+         FROM wiki_docs WHERE path = ?`
+    )
+    .get(path);
+  if (!doc) return null;
+  const nodes = db
+    .prepare(
+      `SELECT n.id, n.title, n.layer_id AS layerId
+         FROM node_wiki nw JOIN nodes n ON n.id = nw.node_id
+        WHERE nw.doc_id = ? ORDER BY n.layer_id, n.id`
+    )
+    .all(doc.id);
+  const { id, ...rest } = doc;
+  return { ...rest, nodes };
+}
+
+/** 搜索：标题命中优先，其次正文。摘要片段在 JS 里切，避免 SQL 里做字符串手术。 */
+export function searchWikiDocs(db, { q = '', section = '', limit = 30 } = {}) {
+  ensureWiki(db);
+  const like = `%${q}%`;
+  const rows = q
+    ? db
+        .prepare(
+          `SELECT path, section, title, chars, markdown,
+                  (CASE WHEN title LIKE ? THEN 0 ELSE 1 END) AS rank
+             FROM wiki_docs
+            WHERE (title LIKE ? OR markdown LIKE ?) AND (? = '' OR section = ?)
+            ORDER BY rank, section, title LIMIT ?`
+        )
+        .all(like, like, like, section, section, limit)
+    : db
+        .prepare(
+          `SELECT path, section, title, chars, markdown, 0 AS rank FROM wiki_docs
+            WHERE (? = '' OR section = ?) ORDER BY section, title LIMIT ?`
+        )
+        .all(section, section, limit);
+  return rows.map((r) => {
+    const { markdown, rank, ...rest } = r;
+    const clean = (t) => String(t).replace(/[*`>|#\-]/g, ' ').replace(/\s+/g, ' ').trim();
+    let snippet = clean(String(markdown).replace(/^#+ .*$/gm, ''));
+    if (q) {
+      // 命中处开窗，让人一眼看到关键词落在哪句话里
+      const at = String(markdown).toLowerCase().indexOf(q.toLowerCase());
+      if (at !== -1) snippet = clean(String(markdown).slice(Math.max(0, at - 40), at + 90));
+      else snippet = clean(String(markdown).replace(/^#+ .*$/gm, ''));
+    }
+    if (snippet.length > 120) snippet = `${snippet.slice(0, 120)}…`;
+    return { ...rest, snippet };
+  });
+}
+
+export function listAllWikiDocs(db, { limit = 400 } = {}) {
+  ensureWiki(db);
+  return db
+    .prepare('SELECT path, section, title, chars FROM wiki_docs ORDER BY section, title LIMIT ?')
+    .all(limit);
+}
+
+/**
+ * 用 `apps/api/seed/wiki-map.mjs` 的映射表整表重建 node_wiki。
+ * 只认已存在的文档 path 与已存在的节点 id，其余记进返回值让人看见，不静默丢。
+ */
+export function linkWikiDocs(db, map, notes = {}) {
+  ensureWiki(db);
+  const docIds = new Map(db.prepare('SELECT id, path FROM wiki_docs').all().map((r) => [r.path, r.id]));
+  const nodeIds = new Set(db.prepare('SELECT id FROM nodes').all().map((r) => r.id));
+  const unknownDocs = [];
+  const unknownNodes = new Set();
+  const ins = db.prepare('INSERT OR IGNORE INTO node_wiki (node_id, doc_id, note) VALUES (?,?,?)');
+  let linked = 0;
+  db.exec('BEGIN');
+  db.exec('DELETE FROM node_wiki');
+  for (const [path, nodeList] of Object.entries(map)) {
+    const docId = docIds.get(path);
+    if (!docId) {
+      unknownDocs.push(path);
+      continue;
+    }
+    for (const nodeId of nodeList) {
+      if (!nodeIds.has(nodeId)) {
+        unknownNodes.add(nodeId);
+        continue;
+      }
+      ins.run(nodeId, docId, notes[path] ?? null);
+      linked += 1;
+    }
+  }
+  db.exec('COMMIT');
+  return { linked, unmappedDocs: docIds.size - new Set(Object.keys(map)).size, unknownDocs, unknownNodes: [...unknownNodes] };
+}
+
+/** 幂等地建好知识库两张表（导入脚本在直接写表之前先调它）。 */
+export function ensureWikiTables(db) {
+  ensureWiki(db);
+}

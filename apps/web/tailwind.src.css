@@ -219,4 +219,105 @@
   .checks { @apply mt-2 space-y-1.5 text-sm text-ink-soft; }
   .checks label { @apply flex cursor-pointer items-baseline gap-2; }
   .due-line { @apply mt-2 text-xs text-muted tabular-nums; }
+
+  /* ---------------- 知识库原文正文（wiki.html） ----------------
+   * 正文是导入期渲染好的 HTML，类名已经定死（.md-pre / .md-table-wrap / .md-table），
+   * 其余是标准标签。这里只负责让它读起来像一篇文章：留白、字号、代码和表格不溢出。
+   * 不引用任何外链资源，图挂了由 wiki.js 换成一行说明，不留碎图标。
+   */
+  .md-body { @apply text-[15px] leading-8 text-ink-soft; }
+  .md-body > :first-child { @apply mt-0; }
+  .md-body h2 {
+    @apply mt-10 border-b-2 border-hair pb-1.5 text-xl font-extrabold tracking-tight text-ink;
+  }
+  .md-body h3 { @apply mt-8 text-lg font-extrabold text-ink; }
+  .md-body h4 { @apply mt-6 text-base font-extrabold text-ink; }
+  .md-body h5 { @apply mt-5 text-sm font-extrabold tracking-wide text-ink; }
+  .md-body h6 { @apply mt-5 text-sm font-bold tracking-wide text-muted uppercase; }
+  .md-body p { @apply mt-4; }
+  .md-body ul { @apply mt-4 list-disc space-y-1.5 pl-6; }
+  .md-body ol { @apply mt-4 list-decimal space-y-1.5 pl-6; }
+  .md-body ul ul, .md-body ol ol, .md-body ul ol, .md-body ol ul { @apply mt-1.5; }
+  .md-body li::marker { @apply text-primary; }
+  .md-body a { @apply font-bold text-primary underline underline-offset-2; }
+  .md-body a:hover { @apply text-primary-strong; }
+  .md-body strong { @apply font-extrabold text-ink; }
+  .md-body em { @apply italic; }
+  .md-body del { @apply text-muted line-through; }
+  .md-body blockquote {
+    @apply my-5 border-l-4 border-primary bg-paper-2 px-4 py-3 text-ink-soft;
+  }
+  .md-body blockquote > :first-child { @apply mt-0; }
+  .md-body hr { @apply my-8 border-0 border-t-2 border-hair; }
+  .md-body code {
+    @apply border border-hair bg-paper-2 px-1 py-0.5 font-mono text-[13px] text-ink;
+  }
+  .md-body img { @apply my-5 h-auto max-w-full border-2 border-hair bg-white; }
+  .wiki-img-missing { @apply my-4 border-2 border-dashed border-hair bg-white px-3 py-4 text-center text-xs text-muted; }
+  .md-body > .md-pre { @apply mt-5 overflow-x-auto border-2 border-ink bg-ink px-4 py-3.5; }
+  .md-body > .md-pre code {
+    @apply border-0 bg-transparent p-0 font-mono text-[13px] leading-6 text-[#e6ebf7] whitespace-pre;
+  }
+  .md-body > .md-table-wrap { @apply mt-5 overflow-x-auto border-2 border-ink bg-white; }
+  .md-table { @apply min-w-full divide-y-2 divide-hair text-sm; }
+  .md-table th {
+    @apply border-r border-hair bg-paper-2 px-3 py-2 text-left text-[11px] font-bold tracking-wide whitespace-nowrap text-muted uppercase;
+  }
+  .md-table td { @apply border-r border-t border-hair px-3 py-2 align-top; }
+  .md-table th:last-child, .md-table td:last-child { @apply border-r-0; }
+  .md-table tbody tr:hover { @apply bg-paper; }
+
+  /* 署名条：正文之上、永远看得见来源与许可 */
+  .wiki-credit {
+    @apply mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-2 border-ink bg-paper-2 px-3 py-2.5 text-xs text-ink-soft;
+  }
+  .wiki-credit-src b, .wiki-credit b { @apply font-extrabold text-ink; }
+  .wiki-credit-sep { @apply text-hair; }
+  .wiki-credit-link { @apply border-2 border-ink bg-primary px-2 py-0.5 font-bold text-white shadow-hard-sm transition; }
+  .wiki-credit-link:hover { @apply translate-x-0.5 translate-y-0.5 shadow-none; }
+  .wiki-credit-note { @apply w-full text-[11px] text-muted; }
+
+  /* 搜索栏与分区筛选 */
+  .wiki-search { @apply flex flex-wrap items-stretch gap-2; }
+  .wiki-input {
+    @apply min-w-56 grow border-2 border-ink bg-white px-3 py-2 text-sm shadow-hard-sm;
+  }
+  .wiki-input:focus { @apply outline-none; }
+  .wiki-submit { @apply border-2 border-ink bg-primary px-4 py-2 text-sm font-bold text-white shadow-hard-sm transition; }
+  .wiki-submit:hover { @apply translate-x-0.5 translate-y-0.5 shadow-none; }
+  .wiki-reset { @apply self-center px-2 text-xs font-bold text-muted underline underline-offset-2; }
+  .wiki-reset:hover { @apply text-primary; }
+  .wiki-filters { @apply flex flex-wrap items-center gap-2; }
+  .wiki-chip {
+    @apply inline-flex items-center gap-1 border-2 border-hair bg-white px-2.5 py-1 text-xs font-bold text-ink-soft transition;
+  }
+  .wiki-chip b { @apply font-extrabold text-muted tabular-nums; }
+  .wiki-chip:hover { @apply border-ink; }
+  .wiki-chip[aria-pressed="true"] { @apply border-ink bg-ink text-white; }
+  .wiki-chip[aria-pressed="true"] b { @apply text-accent; }
+  .wiki-count { @apply mt-3 text-xs text-muted; }
+  .wiki-count b { @apply font-extrabold text-ink tabular-nums; }
+
+  /* 列表 */
+  .wiki-list { @apply mt-2 space-y-2.5; }
+  .wiki-item { @apply border-2 border-ink bg-white p-4 shadow-hard-sm transition; }
+  .wiki-item:hover { @apply -translate-x-0.5 -translate-y-0.5 shadow-hard; }
+  .wiki-item-link { @apply block; }
+  .wiki-item-head { @apply flex flex-wrap items-baseline justify-between gap-2; }
+  .wiki-item-title { @apply text-base leading-snug font-extrabold; }
+  .wiki-item-meta { @apply mt-1 block text-[11px] text-muted tabular-nums; }
+  .wiki-snippet { @apply mt-2 border-t border-hair pt-2 text-sm leading-7 text-ink-soft; }
+  .wiki-empty-title { @apply font-extrabold text-ink; }
+
+  /* 正文页底部 */
+  .wiki-doc { @apply mt-2; }
+  .wiki-foot { @apply mt-8 flex flex-wrap items-center gap-3 border-t-2 border-hair pt-3; }
+  .wiki-foot-meta { @apply text-[11px] text-muted tabular-nums; }
+  .wiki-node-block { @apply mt-8 border-t-4 border-ink pt-4; }
+  .wiki-nodes { @apply mt-3 grid gap-2 sm:grid-cols-2; }
+  .wiki-node-link { @apply block border-2 border-hair bg-white px-3 py-2 text-sm font-bold transition; }
+  .wiki-node-link:hover { @apply border-ink bg-paper-2; }
+  .wiki-note { @apply text-[11px] text-muted; }
+  .wiki-license { @apply text-xs text-[#c9d0e3]; }
+  .err-box { @apply border-2 border-danger bg-white px-4 py-5 text-sm text-ink-soft; }
 }

@@ -220,6 +220,24 @@ function renderDeepRead(deepRead, urlOf) {
     <p class="table-note">想核对我的说法时再看这些 —— 正文里的东西已经讲完了，不点开也不影响学完这一节点。</p>`;
 }
 
+/**
+ * 知识库原文：这一节点的中文原文全文，站内可读，同标签页打开。
+ * 和「深入阅读」的区别是：那边是外部的资源仓库，这边是自己知识库里的正文 ——
+ * 所以这里不写「看原文」，链接指向站内的 /wiki.html。没有挂原文就整节不出现。
+ */
+function renderWikiDocs(wiki) {
+  if (!wiki?.length) return '';
+  return `<ul class="req">${wiki
+    .map(
+      (w) => `<li><a href="/wiki.html?path=${encodeURIComponent(w.path)}">${esc(w.title)}</a>
+        <span class="badge badge-soft">${esc(w.section)}</span>
+        <span class="who">${esc(w.chars)} 字</span>
+        ${w.note ? `<span class="wiki-note">${esc(w.note)}</span>` : ''}</li>`
+    )
+    .join('')}</ul>
+    <p class="table-note">这些是知识库里的中文原文，点进去就在站内读，不用跳走。</p>`;
+}
+
 async function main() {
   if (!id) {
     $('#detail').innerHTML = '<p class="muted-row err">缺少节点 id，请从地图页进入。</p>';
@@ -231,7 +249,7 @@ async function main() {
     $('#detail').innerHTML = `<p class="muted-row err">${esc(e.error ?? `HTTP ${res.status}`)}</p>`;
     return;
   }
-  const { node, layer, prereqs, unlocks, resources, lesson, recap, review } = await res.json();
+  const { node, layer, prereqs, unlocks, resources, lesson, recap, review, wiki } = await res.json();
   const urlOf = new Map(resources.map((r) => [r.full_name, r.url]));
 
   // 前置/解锁列表拿到的只有节点 id。直接显示 id（比如 a-agent）对人不友好，
@@ -271,11 +289,15 @@ async function main() {
         section('三句话复述', renderRecap(lesson, recap)),
         section('这次复习', renderReview(review)),
         section('深入阅读', renderDeepRead(lesson.deepRead, urlOf)),
+        section('知识库原文（站内可读）', renderWikiDocs(wiki)),
       ].join('')
-    : section(
-        '这一节点还没写课',
-        '<div class="note">我先写了前两层共 20 个节点（PM 基本功 8 个 + AI 认知 12 个）的课，这一节点还没轮到 —— 现在以这个节点的课程为准去学，可以先去地图里挑写了课的节点。</div>'
-      );
+    : [
+        section(
+          '这一节点还没写课',
+          '<div class="note">我先写了前两层共 20 个节点（PM 基本功 8 个 + AI 认知 12 个）的课，这一节点还没轮到 —— 现在以这个节点的课程为准去学，可以先去地图里挑写了课的节点。</div>'
+        ),
+        section('知识库原文（站内可读）', renderWikiDocs(wiki)),
+      ].join('');
 
   $('#detail').innerHTML = `
     <p class="crumb">L${layer.ordinal} · ${esc(layer.title)}</p>

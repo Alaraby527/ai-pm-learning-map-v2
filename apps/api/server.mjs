@@ -11,6 +11,7 @@ import {
   confirmCandidate, rejectCandidate, setProgress, getProgress,
   listSyncRuns, lastSyncRun, initDb,
   getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr,
+  searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows,
 } from './db.mjs';
 import { buildPlan } from './plan.mjs';
 import { makeClient } from './github.mjs';
@@ -108,6 +109,7 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         now: new Date().toISOString(),
         rows: getStats(db, { maxOrdinal: 5 }),
         learn: countLearnRows(db),
+        wiki: countWikiRows(db),
       });
     }
 
@@ -133,6 +135,7 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         lesson: getLesson(db, id),
         recap: getRecap(db, id),
         review: getReviewCard(db, id),
+        wiki: listWikiDocsForNode(db, id),
       });
     }
 
@@ -241,6 +244,30 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       }
     }
 
+    // 知识库原文：列表 / 搜索。q 命中标题的排前面，其次命中正文。
+    if (pathname === '/api/wiki' && req.method === 'GET') {
+      const q = (searchParams.get('q') ?? '').trim();
+      const section = searchParams.get('section') ?? '';
+      const raw = Number(searchParams.get('limit') ?? 60);
+      const limit = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 200) : 60;
+      return json(res, 200, {
+        count: countWikiRows(db).wiki_docs,
+        sections: listWikiSections(db),
+        q,
+        section,
+        items: q ? searchWikiDocs(db, { q, section, limit }) : listAllWikiDocs(db, { limit }),
+      });
+    }
+
+    // 单篇原文：站内直接读。path 就是主键，不带 path 直接 400，不给全库。
+    if (pathname === '/api/wiki/doc' && req.method === 'GET') {
+      const docPath = searchParams.get('path') ?? '';
+      if (!docPath) return json(res, 400, { error: '缺少 path' });
+      const doc = getWikiDoc(db, docPath);
+      if (!doc) return json(res, 404, { error: `原文不存在：${docPath}` });
+      return json(res, 200, { doc });
+    }
+
     return json(res, 404, { error: '接口不存在' });
   }
 
@@ -263,7 +290,7 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'no-store' });
         return res.end(buf);
       }
-      if (url.pathname === '/node.html' || url.pathname === '/plan.html' || url.pathname === '/candidates.html') {
+      if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html'].includes(url.pathname)) {
         return await renderPage(res, url.pathname.slice(1), {
           stats: getStats(db, { maxOrdinal: 5 }),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,

@@ -40,6 +40,8 @@
 - 复述：`node_recap(node_id, text, checks_json, updated_at)`
 - 复习卡：`review_card(node_id, state, ease, interval_days, due_at, lapses, reps, last_grade, updated_at)`
 - 复习日志：`review_log(id, node_id, grade, state_before, interval_before, at)`
+- 知识库原文（2026-12-10 新增）：`wiki_docs(id, path, section, title, chars, source, license, source_url, markdown, html, imported_at)`
+- 节点原文映射：`node_wiki(node_id, doc_id, note)`
 
 ### 状态枚举（不得新增取值，不得改名）
 - `nodes.depth`：`core` | `optional`
@@ -78,3 +80,8 @@
   - 概念之间要有推进关系（看懂第 1 条才懂第 2 条），最后一条建议写「常见误解」
   - 单个节点正文 1200–1800 字，15 分钟读完为度
 - 每个节点至少 1 道 `apply` 或 `analyze` 级自测题；只到「记住」层的题不算达标
+- **外部知识库原文的许可**（2026-12-10 用户拍板入库）：`wiki_docs` 的正文来自 `archlizheng/AIPM-Wiki`，许可 **CC BY-NC-SA 4.0（署名 / 非商用 / 相同方式共享）**。因此：
+  - 来源与许可随行进表（`source` / `license` / `source_url`），**页面上必须显示署名与许可，并保留可点开的原文链接**（用户要求：内容站内读完，但原链接必须还在）
+  - 本站只能是个人非商业用途；若要对外分发，含这些正文的衍生部分也必须以 CC BY-NC-SA 4.0 提供并署名
+  - `wiki_docs.source_url` 是**内容出处**，`resources.url` 是**学习资源**，两者不得混为一谈
+  - 正文只在导入期渲染成 HTML 落库（`scripts/import-wiki.mjs`），运行时不解析 Markdown；节点归属是编辑决策，改映射走 `apps/api/seed/wiki-map.mjs` + `scripts/link-wiki.mjs`，运行时不改

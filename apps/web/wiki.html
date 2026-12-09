@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库 · AI 产品经理学习地图</title>
+<link rel="stylesheet" href="/tailwind.css">
+</head>
+<body>
+<!-- 导航骨架照 index.html / plan.html，只多加一项「知识库」 -->
+<header class="sticky top-0 z-50 border-b-4 border-ink bg-white">
+  <div class="mx-auto flex min-h-16 max-w-5xl items-center gap-5 px-6">
+    <a class="flex items-center gap-2.5 font-extrabold whitespace-nowrap" href="/">
+      <span class="grid size-7 shrink-0 place-items-center border-2 border-ink bg-primary text-white shadow-hard-sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="size-4"><path d="M4 19V6.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M9 19V9.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M14 19v-5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M3 19h18"/></svg></span>
+      AI 产品经理学习地图
+    </a>
+    <nav class="ml-auto flex items-center gap-1 text-sm font-bold whitespace-nowrap">
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/">地图</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/plan.html">学习计划</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/wiki.html" aria-current="page">知识库</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/candidates.html">候选池</a>
+    </nav>
+  </div>
+</header>
+
+<section class="border-b-4 border-ink bg-paper-2">
+  <div class="mx-auto max-w-5xl px-6 pt-10 pb-8">
+    <p class="text-xs font-extrabold tracking-[0.06em] text-primary uppercase">Reading Room</p>
+    <h1 class="mt-3 text-3xl font-extrabold tracking-tight sm:text-4xl">知识库原文</h1>
+    <p class="mt-3 max-w-2xl text-ink-soft">中文原文全部搬到站内，<b class="font-extrabold">在这里就能读完</b>，不用再跳到别处。出处、许可和原文链接固定挂在每篇正文顶上，署名不会因为方便阅读而消失。</p>
+
+    <!-- 搜索 + 分区筛选：条件全部写进地址栏，刷新与分享都不丢状态 -->
+    <form class="wiki-search mt-6" id="wiki-search" role="search">
+      <input class="wiki-input" id="q" type="search" name="q" placeholder="搜标题或正文，比如 PRD、RAG、评测" autocomplete="off" aria-label="搜索知识库原文">
+      <button class="wiki-submit" type="submit">搜索</button>
+      <a class="wiki-reset" href="/wiki.html" id="wiki-reset">清空条件</a>
+    </form>
+    <div class="wiki-filters mt-3" id="wiki-sections" role="group" aria-label="按分区筛选">
+      <span class="text-xs text-muted">分区加载中…</span>
+    </div>
+    <p class="wiki-count" id="wiki-count">正在读取目录…</p>
+  </div>
+</section>
+
+<main class="mx-auto max-w-5xl px-6 pt-8 pb-16">
+  <div id="wiki-view"><p class="loading" id="wiki-loading"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在加载知识库…</p></div>
+</main>
+
+<footer class="bg-ink text-center text-xs text-[#c9d0e3]">
+  <div class="mx-auto max-w-5xl px-6 py-6">
+    <p class="wiki-license">本页内容来自 archlizheng/AIPM-Wiki，许可 CC BY-NC-SA 4.0；本站为个人非商业学习用途。</p>
+  </div>
+</footer>
+
+<script>window.__BOOT__ = __BOOT_JSON__;</script>
+<script type="module" src="/wiki.js"></script>
+</body>
+</html>
