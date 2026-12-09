@@ -90,3 +90,12 @@
 - [x] T57 首页复习队列（跨节点混排、只显示前三张）+ 课程页样式进 tailwind.src.css 并重新编译
 - [x] T58 tests/learn.test.mjs 13 条（含「垃圾课必须被拦下」与三层一致性）；node --test 96/96
 - [x] T59 三层验收脚本新增 8 项学习闭环检查（内容契约/三层对账/节点页 10 段渲染/首页队列显示）；30/30 全过，证据 docs/evidence/acceptance-learn.txt
+
+## 与「另一版学习地图」融合（2026-12-09，用户要求比对 Alaraby527/ai-pm-learning-map）
+- [x] T60 读懂对照仓库并出差集：`docs/fusion-report.md`（形态/数据模型/内容清单/工程机制/双向差集/许可判定）
+- [x] T61 融合 #3 导出产物：`scripts/export.mjs` → `docs/exports/{learning-map.md,curriculum.json,resources.csv,map.mmd}`，从 `data/app.db` 单向投影，不引入第二份真相源
+- [x] T62 原链接可达：课程「出处」与「深入阅读」都变成真链接（提交 4e2f6d1），资源表保留 star/推送时间/可能过时
+- [ ] T63 前置自测（参照 placement 机制，题面自写）：2 张表 + `placement.html` + 2 接口 + 12 题（每层 2–3 题）→ 给出「从哪层开始、跳过哪些节点」
+- [ ] T64 情境题（参照 practice 机制）：1 张表 + 15 道三档反馈题，专考「会不会判断」而不是「记不记得」
+- [ ] T65 术语表页：把 20 份课里的术语收成一页跨节点速查
+- [ ] T66 待用户裁决：AIPM-Wiki 197 篇全文（CC BY-NC-SA 4.0 禁商用）是否入库；12 周固定计划与复习队列二选一还是并存

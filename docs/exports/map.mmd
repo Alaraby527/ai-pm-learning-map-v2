@@ -1,0 +1,129 @@
+graph LR
+  subgraph L1_foundation["L1 PM 基本功"]
+    f_competitor["竞品拆解方法"]
+    f_metrics["指标体系与北极星"]
+    f_prd["写一份能落地的 PRD"]
+    f_prioritization["优先级与取舍"]
+    f_problem_framing["问题定义与机会判断"]
+    f_prototype["低保真原型与流程图"]
+    f_role["AI 产品经理到底在做什么"]
+    f_user_research["用户访谈与需求挖掘"]
+  end
+  subgraph L2_ai_basics["L2 AI 与 LLM 认知"]
+    a_agent["Agent 与工具调用"]
+    a_agent_build["动手搭一个 Agent：从零到能跑"]
+    a_context["上下文窗口与信息预算"]
+    a_cost["Token 成本与延迟测算"]
+    a_embedding["Embedding 与向量检索直觉"]
+    a_finetune["微调 / RAG / Prompt 的选型边界"]
+    a_glossary["术语速查：把名词变成能用的概念"]
+    a_llm_intuition["LLM 到底在做什么"]
+    a_model_landscape["模型版图与选型"]
+    a_multimodal["多模态能力边界"]
+    a_prompt["提示词与上下文工程"]
+    a_rag["RAG 的完整链路与失败点"]
+  end
+  subgraph L3_ai_design["L3 AI 产品设计"]
+    d_case_study["拆解 5 个真实 AI 产品（还没写课）"]
+    d_data_flywheel["数据飞轮与反馈采集（还没写课）"]
+    d_human_in_loop["人在回路与审批点（还没写课）"]
+    d_multi_agent["多 Agent 编排的产品视角（还没写课）"]
+    d_nondeterminism["不确定性设计：兜底、重试、置信（还没写课）"]
+    d_prd_ai["AI 功能 PRD 的差异写法（还没写课）"]
+    d_problem_to_capability["把业务问题翻译成模型能力（还没写课）"]
+    d_trust["信任设计：引用、可解释、可撤销（还没写课）"]
+    d_ux_patterns["AI 交互范式：对话 / 建议 / 自动（还没写课）"]
+  end
+  subgraph L4_eval_engineering["L4 评测与工程"]
+    e_a_b["灰度与 A/B 在 AI 产品里的特殊性（还没写课）"]
+    e_agent_hardening["把玩具 Agent 升级为生产级（还没写课）"]
+    e_attribution["归因：指标掉了先问哪三个问题（还没写课）"]
+    e_dataset["评测集构建：黄金集、难例、切片（还没写课）"]
+    e_harness["Agent Harness：把 demo 变成有边界的生产力工具（还没写课）"]
+    e_llm_judge["LLM-as-judge 与人工评审的配比（还没写课）"]
+    e_metrics["评测指标怎么选（还没写课）"]
+    e_observability["线上可观测：日志、trace、反馈（还没写课）"]
+    e_practice["带数据的练习台：亲手跑出一张真表（还没写课）"]
+    e_regression["回归评测与版本对比（还没写课）"]
+    e_safety["安全与合规：注入、越权、PII（还没写课）"]
+    e_why_eval["为什么 AI 产品必须先有评测（还没写课）"]
+  end
+  subgraph L5_shipping["L5 落地与商业化"]
+    s_interview["AI PM 面试题库与答法（还没写课）"]
+    s_launch["上线清单与灰度策略（还没写课）"]
+    s_mvp_scope["把 AI 需求切成可验证的 MVP（还没写课）"]
+    s_portfolio["作品集：用结果证明能力（还没写课）"]
+    s_pricing["成本结构与定价打包（还没写课）"]
+    s_roi["ROI 论证与向上汇报（还没写课）"]
+    s_tech_collab["与算法 / 工程的高效协作（还没写课）"]
+  end
+  f_role --> f_user_research
+  f_role --> f_metrics
+  f_role --> f_prioritization
+  f_role --> f_competitor
+  f_user_research --> f_prototype
+  f_user_research --> f_problem_framing
+  f_competitor --> f_problem_framing
+  f_problem_framing --> f_prd
+  f_prioritization --> f_prd
+  f_prototype --> f_prd
+  f_metrics --> f_prd
+  f_role --> a_llm_intuition
+  a_llm_intuition --> a_context
+  a_llm_intuition --> a_embedding
+  a_llm_intuition --> a_model_landscape
+  a_llm_intuition --> a_glossary
+  a_glossary --> a_prompt
+  a_context --> a_prompt
+  a_prompt --> a_rag
+  a_embedding --> a_rag
+  a_llm_intuition --> a_finetune
+  a_rag --> a_finetune
+  a_prompt --> a_agent
+  a_rag --> a_agent
+  a_agent --> a_agent_build
+  a_llm_intuition --> a_multimodal
+  a_model_landscape --> a_cost
+  a_prompt --> d_problem_to_capability
+  f_prd --> d_prd_ai
+  d_problem_to_capability --> d_nondeterminism
+  d_problem_to_capability --> d_ux_patterns
+  d_nondeterminism --> d_trust
+  d_ux_patterns --> d_trust
+  d_nondeterminism --> d_human_in_loop
+  d_human_in_loop --> d_data_flywheel
+  a_rag --> d_case_study
+  d_trust --> d_case_study
+  a_agent --> d_multi_agent
+  d_nondeterminism --> d_prd_ai
+  d_nondeterminism --> e_why_eval
+  e_why_eval --> e_dataset
+  e_why_eval --> e_metrics
+  e_dataset --> e_llm_judge
+  e_metrics --> e_llm_judge
+  e_dataset --> e_practice
+  e_practice --> e_regression
+  e_dataset --> e_regression
+  e_metrics --> e_regression
+  a_cost --> e_observability
+  e_why_eval --> e_safety
+  e_regression --> e_a_b
+  e_metrics --> e_attribution
+  e_attribution --> e_a_b
+  a_agent_build --> e_harness
+  e_harness --> e_agent_hardening
+  a_agent_build --> e_agent_hardening
+  e_observability --> e_agent_hardening
+  d_prd_ai --> s_mvp_scope
+  e_why_eval --> s_mvp_scope
+  s_mvp_scope --> s_launch
+  e_regression --> s_launch
+  e_agent_hardening --> s_launch
+  f_role --> s_tech_collab
+  a_cost --> s_pricing
+  s_pricing --> s_roi
+  f_metrics --> s_roi
+  s_launch --> s_roi
+  s_launch --> s_portfolio
+  d_case_study --> s_interview
+  s_portfolio --> s_interview

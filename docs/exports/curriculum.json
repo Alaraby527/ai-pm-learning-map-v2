@@ -1,0 +1,1553 @@
+{
+  "meta": {
+    "generatedAt": "2026-12-09T16:01:31.337Z",
+    "layers": 5,
+    "nodes": 48,
+    "coreNodes": 43,
+    "deps": 70,
+    "resources": 44,
+    "lessons": 20,
+    "note": "star/pushed_at 来自 GitHub API 实时同步；NULL 表示未知，不等于 0"
+  },
+  "layers": [
+    {
+      "id": "foundation",
+      "ordinal": 1,
+      "title": "PM 基本功",
+      "entryCriteria": "无门槛：愿意从真实用户的问题出发，而不是从功能出发。",
+      "exitArtifact": "一份能和工程师对齐、能拆成任务的需求文档。",
+      "nodes": [
+        {
+          "id": "f-competitor",
+          "title": "竞品拆解方法",
+          "summary": "不看功能列表，看它对失败的兜底方式、它对用户预期的管理方式。",
+          "estMinutes": 40,
+          "depth": "optional",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "f-role"
+          ],
+          "resources": [
+            {
+              "fullName": "aakashg/awesome-ai-pm",
+              "url": "https://github.com/aakashg/awesome-ai-pm",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 37,
+              "pushedAt": "2026-03-03T22:22:16Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "f-metrics",
+          "title": "指标体系与北极星",
+          "summary": "AI 功能必须同时有「效果指标」和「业务指标」，只有其中一个都会骗自己。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "f-role"
+          ],
+          "resources": [
+            {
+              "fullName": "eugeneyan/applied-ml",
+              "url": "https://github.com/eugeneyan/applied-ml",
+              "kind": "doc",
+              "role": "required",
+              "stars": 31040,
+              "pushedAt": "2024-07-18T22:41:02Z",
+              "stale": true
+            }
+          ]
+        },
+        {
+          "id": "f-prd",
+          "title": "写一份能落地的 PRD",
+          "summary": "验收标准要可测。写不出可测的验收标准，说明还没想清楚。",
+          "estMinutes": 90,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "f-problem-framing",
+            "f-prioritization",
+            "f-prototype",
+            "f-metrics"
+          ],
+          "resources": [
+            {
+              "fullName": "archlizheng/AIPM-Wiki",
+              "url": "https://github.com/archlizheng/AIPM-Wiki",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 597,
+              "pushedAt": "2026-11-06T03:06:35Z",
+              "stale": false
+            },
+            {
+              "fullName": "Xander-Xai/X-SuperPlay-AI-Product-Manager-OS",
+              "url": "https://github.com/Xander-Xai/X-SuperPlay-AI-Product-Manager-OS",
+              "kind": "repo",
+              "role": "required",
+              "stars": 0,
+              "pushedAt": "2026-11-14T14:24:53Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "f-prioritization",
+          "title": "优先级与取舍",
+          "summary": "AI 项目的不确定性远高于传统需求，优先级要同时考虑价值和「能不能测出来」。",
+          "estMinutes": 45,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "f-role"
+          ],
+          "resources": [
+            {
+              "fullName": "aakashg/awesome-ai-pm",
+              "url": "https://github.com/aakashg/awesome-ai-pm",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 37,
+              "pushedAt": "2026-03-03T22:22:16Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "f-problem-framing",
+          "title": "问题定义与机会判断",
+          "summary": "把「做个智能客服」拆成「哪类问题、谁在问、现在怎么解决、错一次的代价多大」。",
+          "estMinutes": 50,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "f-user-research",
+            "f-competitor"
+          ],
+          "resources": [
+            {
+              "fullName": "archlizheng/AIPM-Wiki",
+              "url": "https://github.com/archlizheng/AIPM-Wiki",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 597,
+              "pushedAt": "2026-11-06T03:06:35Z",
+              "stale": false
+            },
+            {
+              "fullName": "aakashg/awesome-ai-pm",
+              "url": "https://github.com/aakashg/awesome-ai-pm",
+              "kind": "repo",
+              "role": "required",
+              "stars": 37,
+              "pushedAt": "2026-03-03T22:22:16Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "f-prototype",
+          "title": "低保真原型与流程图",
+          "summary": "能在一天内画出对话流、失败分支和人工接管点，就够和工程师对齐了。",
+          "estMinutes": 50,
+          "depth": "optional",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "f-user-research"
+          ],
+          "resources": [
+            {
+              "fullName": "ZeroOnehub/aipm-skill-pack",
+              "url": "https://github.com/ZeroOnehub/aipm-skill-pack",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 2,
+              "pushedAt": "2026-10-30T11:30:45Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "f-role",
+          "title": "AI 产品经理到底在做什么",
+          "summary": "AI PM 和传统 PM 的职责差异：多了模型能力边界、评测、成本三条线，但用户价值判断没有变。",
+          "estMinutes": 45,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [],
+          "resources": [
+            {
+              "fullName": "AliceDel66/ai-pm-roadmap",
+              "url": "https://github.com/AliceDel66/ai-pm-roadmap",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 89,
+              "pushedAt": "2026-11-30T03:34:11Z",
+              "stale": false
+            },
+            {
+              "fullName": "archlizheng/AIPM-Wiki",
+              "url": "https://github.com/archlizheng/AIPM-Wiki",
+              "kind": "repo",
+              "role": "required",
+              "stars": 597,
+              "pushedAt": "2026-11-06T03:06:35Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "f-user-research",
+          "title": "用户访谈与需求挖掘",
+          "summary": "从「用户说他想要 AI」里挖出真实任务。访谈要问过去的行为，不问未来的意愿。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "f-role"
+          ],
+          "resources": [
+            {
+              "fullName": "aakashg/awesome-ai-pm",
+              "url": "https://github.com/aakashg/awesome-ai-pm",
+              "kind": "repo",
+              "role": "required",
+              "stars": 37,
+              "pushedAt": "2026-03-03T22:22:16Z",
+              "stale": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ai-basics",
+      "ordinal": 2,
+      "title": "AI 与 LLM 认知",
+      "entryCriteria": "能说清一个需求要解决谁的什么问题。",
+      "exitArtifact": "一份把业务问题翻译成模型能力边界的技术选型说明。",
+      "nodes": [
+        {
+          "id": "a-agent",
+          "title": "Agent 与工具调用",
+          "summary": "Agent = 模型 + 工具 + 循环 + 终止条件。最难的不是调用，是知道什么时候停。",
+          "estMinutes": 75,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-prompt",
+            "a-rag"
+          ],
+          "resources": [
+            {
+              "fullName": "datawhalechina/how-agentic",
+              "url": "https://github.com/datawhalechina/how-agentic",
+              "kind": "course",
+              "role": "optional",
+              "stars": 1156,
+              "pushedAt": "2026-12-08T15:22:17Z",
+              "stale": false
+            },
+            {
+              "fullName": "e2b-dev/awesome-ai-agents",
+              "url": "https://github.com/e2b-dev/awesome-ai-agents",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 31249,
+              "pushedAt": "2026-12-05T18:29:00Z",
+              "stale": false
+            },
+            {
+              "fullName": "humanlayer/12-factor-agents",
+              "url": "https://github.com/humanlayer/12-factor-agents",
+              "kind": "doc",
+              "role": "required",
+              "stars": 27606,
+              "pushedAt": "2025-09-21T14:37:40Z",
+              "stale": true
+            },
+            {
+              "fullName": "microsoft/ai-agents-for-beginners",
+              "url": "https://github.com/microsoft/ai-agents-for-beginners",
+              "kind": "course",
+              "role": "required",
+              "stars": 82508,
+              "pushedAt": "2026-12-08T17:04:27Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "a-agent-build",
+          "title": "动手搭一个 Agent：从零到能跑",
+          "summary": "先用原生函数调用把「决策 → 调工具 → 看结果 → 再决策」这个循环亲手跑通一遍，再回头看你用的框架替你决定了什么。没手写过循环，就判断不了框架的取舍。",
+          "estMinutes": 90,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-agent"
+          ],
+          "resources": [
+            {
+              "fullName": "fancyboi999/ai-engineering-from-scratch-zh",
+              "url": "https://github.com/fancyboi999/ai-engineering-from-scratch-zh",
+              "kind": "course",
+              "role": "optional",
+              "stars": 1397,
+              "pushedAt": "2026-12-07T03:51:14Z",
+              "stale": false
+            },
+            {
+              "fullName": "microsoft/ai-agents-for-beginners",
+              "url": "https://github.com/microsoft/ai-agents-for-beginners",
+              "kind": "course",
+              "role": "optional",
+              "stars": 82508,
+              "pushedAt": "2026-12-08T17:04:27Z",
+              "stale": false
+            },
+            {
+              "fullName": "datawhalechina/hello-agents",
+              "url": "https://github.com/datawhalechina/hello-agents",
+              "kind": "course",
+              "role": "required",
+              "stars": 89407,
+              "pushedAt": "2026-12-07T04:14:19Z",
+              "stale": false
+            },
+            {
+              "fullName": "datawhalechina/how-agentic",
+              "url": "https://github.com/datawhalechina/how-agentic",
+              "kind": "course",
+              "role": "required",
+              "stars": 1156,
+              "pushedAt": "2026-12-08T15:22:17Z",
+              "stale": false
+            },
+            {
+              "fullName": "pguso/ai-agents-from-scratch",
+              "url": "https://github.com/pguso/ai-agents-from-scratch",
+              "kind": "repo",
+              "role": "required",
+              "stars": 4929,
+              "pushedAt": "2026-07-24T15:40:39Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "a-context",
+          "title": "上下文窗口与信息预算",
+          "summary": "上下文是有限的、要花钱的、会被稀释的资源。什么该进、什么该压缩、什么该检索。",
+          "estMinutes": 45,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-llm-intuition"
+          ],
+          "resources": [
+            {
+              "fullName": "dair-ai/Prompt-Engineering-Guide",
+              "url": "https://github.com/dair-ai/Prompt-Engineering-Guide",
+              "kind": "doc",
+              "role": "required",
+              "stars": 80648,
+              "pushedAt": "2026-03-11T20:09:13Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "a-cost",
+          "title": "Token 成本与延迟测算",
+          "summary": "一个功能上线前必须算清：每次调用多少钱、P95 延迟多少、规模化后月成本多少。",
+          "estMinutes": 50,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-model-landscape"
+          ],
+          "resources": [
+            {
+              "fullName": "BerriAI/litellm",
+              "url": "https://github.com/BerriAI/litellm",
+              "kind": "repo",
+              "role": "required",
+              "stars": 64745,
+              "pushedAt": "2026-12-08T17:04:36Z",
+              "stale": false
+            },
+            {
+              "fullName": "openai/openai-cookbook",
+              "url": "https://github.com/openai/openai-cookbook",
+              "kind": "repo",
+              "role": "required",
+              "stars": 77733,
+              "pushedAt": "2026-12-08T02:34:39Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "a-embedding",
+          "title": "Embedding 与向量检索直觉",
+          "summary": "为什么「语义相近」能被算出来，以及为什么它经常召回错的东西。",
+          "estMinutes": 50,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-llm-intuition"
+          ],
+          "resources": [
+            {
+              "fullName": "langchain-ai/rag-from-scratch",
+              "url": "https://github.com/langchain-ai/rag-from-scratch",
+              "kind": "course",
+              "role": "required",
+              "stars": 10254,
+              "pushedAt": "2025-06-26T03:16:10Z",
+              "stale": true
+            }
+          ]
+        },
+        {
+          "id": "a-finetune",
+          "title": "微调 / RAG / Prompt 的选型边界",
+          "summary": "大多数「需要微调」的需求，其实是检索没做好或者提示词没写对。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-llm-intuition",
+            "a-rag"
+          ],
+          "resources": [
+            {
+              "fullName": "mlabonne/llm-course",
+              "url": "https://github.com/mlabonne/llm-course",
+              "kind": "course",
+              "role": "optional",
+              "stars": 85604,
+              "pushedAt": "2026-02-05T13:09:26Z",
+              "stale": false
+            },
+            {
+              "fullName": "rasbt/LLMs-from-scratch",
+              "url": "https://github.com/rasbt/LLMs-from-scratch",
+              "kind": "course",
+              "role": "required",
+              "stars": 109719,
+              "pushedAt": "2026-12-05T16:50:06Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "a-glossary",
+          "title": "术语速查：把名词变成能用的概念",
+          "summary": "Transformer、注意力、上下文窗口、幻觉、RAG、Agent、MCP、NL2SQL——每个词要能一句话说清，并知道它对应产品里的哪一步。术语查得到，才谈得上和算法同学对话。",
+          "estMinutes": 30,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-llm-intuition"
+          ],
+          "resources": [
+            {
+              "fullName": "mlabonne/llm-course",
+              "url": "https://github.com/mlabonne/llm-course",
+              "kind": "course",
+              "role": "optional",
+              "stars": 85604,
+              "pushedAt": "2026-02-05T13:09:26Z",
+              "stale": false
+            },
+            {
+              "fullName": "archlizheng/AIPM-Wiki",
+              "url": "https://github.com/archlizheng/AIPM-Wiki",
+              "kind": "repo",
+              "role": "required",
+              "stars": 597,
+              "pushedAt": "2026-11-06T03:06:35Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "a-llm-intuition",
+          "title": "LLM 到底在做什么",
+          "summary": "next-token 预测、上下文、温度。建立「它在续写，不是它在查资料」的直觉。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "f-role"
+          ],
+          "resources": [
+            {
+              "fullName": "microsoft/AI-For-Beginners",
+              "url": "https://github.com/microsoft/AI-For-Beginners",
+              "kind": "course",
+              "role": "optional",
+              "stars": 71669,
+              "pushedAt": "2026-12-03T03:05:33Z",
+              "stale": false
+            },
+            {
+              "fullName": "mlabonne/llm-course",
+              "url": "https://github.com/mlabonne/llm-course",
+              "kind": "course",
+              "role": "required",
+              "stars": 85604,
+              "pushedAt": "2026-02-05T13:09:26Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "a-model-landscape",
+          "title": "模型版图与选型",
+          "summary": "闭源旗舰、开源权重、小模型、专用模型。选型的依据是任务和预算，不是榜单。",
+          "estMinutes": 55,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-llm-intuition"
+          ],
+          "resources": [
+            {
+              "fullName": "Hannibal046/Awesome-LLM",
+              "url": "https://github.com/Hannibal046/Awesome-LLM",
+              "kind": "repo",
+              "role": "required",
+              "stars": 27543,
+              "pushedAt": "2025-07-31T02:38:24Z",
+              "stale": true
+            }
+          ]
+        },
+        {
+          "id": "a-multimodal",
+          "title": "多模态能力边界",
+          "summary": "图像、语音、视频模型各自擅长什么，代价是什么，什么时候别用。",
+          "estMinutes": 45,
+          "depth": "optional",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-llm-intuition"
+          ],
+          "resources": [
+            {
+              "fullName": "GoogleCloudPlatform/generative-ai",
+              "url": "https://github.com/GoogleCloudPlatform/generative-ai",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 18047,
+              "pushedAt": "2026-12-08T10:50:23Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "a-prompt",
+          "title": "提示词与上下文工程",
+          "summary": "从「写一句好提示词」升级到「设计一套稳定的输入结构」。",
+          "estMinutes": 70,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-glossary",
+            "a-context"
+          ],
+          "resources": [
+            {
+              "fullName": "anthropics/claude-cookbooks",
+              "url": "https://github.com/anthropics/claude-cookbooks",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 55841,
+              "pushedAt": "2026-11-20T22:16:45Z",
+              "stale": false
+            },
+            {
+              "fullName": "anthropics/courses",
+              "url": "https://github.com/anthropics/courses",
+              "kind": "course",
+              "role": "optional",
+              "stars": 23643,
+              "pushedAt": "2026-08-28T09:37:03Z",
+              "stale": true
+            },
+            {
+              "fullName": "f/prompts.chat",
+              "url": "https://github.com/f/prompts.chat",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 179538,
+              "pushedAt": "2026-12-08T07:19:57Z",
+              "stale": false
+            },
+            {
+              "fullName": "dair-ai/Prompt-Engineering-Guide",
+              "url": "https://github.com/dair-ai/Prompt-Engineering-Guide",
+              "kind": "doc",
+              "role": "required",
+              "stars": 80648,
+              "pushedAt": "2026-03-11T20:09:13Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "a-rag",
+          "title": "RAG 的完整链路与失败点",
+          "summary": "切分、索引、召回、重排、拼装、生成、引用。每个环节都能单独失败。",
+          "estMinutes": 80,
+          "depth": "core",
+          "track": "beginner",
+          "hasLesson": true,
+          "prereqs": [
+            "a-prompt",
+            "a-embedding"
+          ],
+          "resources": [
+            {
+              "fullName": "Shubhamsaboo/awesome-llm-apps",
+              "url": "https://github.com/Shubhamsaboo/awesome-llm-apps",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 147231,
+              "pushedAt": "2026-12-08T15:28:28Z",
+              "stale": false
+            },
+            {
+              "fullName": "langchain-ai/rag-from-scratch",
+              "url": "https://github.com/langchain-ai/rag-from-scratch",
+              "kind": "course",
+              "role": "required",
+              "stars": 10254,
+              "pushedAt": "2025-06-26T03:16:10Z",
+              "stale": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ai-design",
+      "ordinal": 3,
+      "title": "AI 产品设计",
+      "entryCriteria": "知道模型能做什么、不能做什么，以及大概多少钱。",
+      "exitArtifact": "一个带失败兜底与人在回路设计的 AI 功能 PRD。",
+      "nodes": [
+        {
+          "id": "d-case-study",
+          "title": "拆解 5 个真实 AI 产品",
+          "summary": "挑对话助手、知识库问答、Copilot、Agent 工作流、图像生成各一个，拆它的失败兜底。",
+          "estMinutes": 90,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "a-rag",
+            "d-trust"
+          ],
+          "resources": [
+            {
+              "fullName": "archlizheng/AIPM-Wiki",
+              "url": "https://github.com/archlizheng/AIPM-Wiki",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 597,
+              "pushedAt": "2026-11-06T03:06:35Z",
+              "stale": false
+            },
+            {
+              "fullName": "Shubhamsaboo/awesome-llm-apps",
+              "url": "https://github.com/Shubhamsaboo/awesome-llm-apps",
+              "kind": "repo",
+              "role": "required",
+              "stars": 147231,
+              "pushedAt": "2026-12-08T15:28:28Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "d-data-flywheel",
+          "title": "数据飞轮与反馈采集",
+          "summary": "上线不是终点。怎么把用户的采纳、修改、放弃变成下一版的数据。",
+          "estMinutes": 55,
+          "depth": "optional",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "d-human-in-loop"
+          ],
+          "resources": [
+            {
+              "fullName": "langfuse/langfuse",
+              "url": "https://github.com/langfuse/langfuse",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 38363,
+              "pushedAt": "2026-12-08T17:00:07Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "d-human-in-loop",
+          "title": "人在回路与审批点",
+          "summary": "哪一步必须人确认？审批点放错位置，要么形同虚设，要么让人变成机器。",
+          "estMinutes": 50,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "d-nondeterminism"
+          ],
+          "resources": [
+            {
+              "fullName": "microsoft/ai-agents-for-beginners",
+              "url": "https://github.com/microsoft/ai-agents-for-beginners",
+              "kind": "course",
+              "role": "optional",
+              "stars": 82508,
+              "pushedAt": "2026-12-08T17:04:27Z",
+              "stale": false
+            },
+            {
+              "fullName": "langchain-ai/agents-from-scratch",
+              "url": "https://github.com/langchain-ai/agents-from-scratch",
+              "kind": "course",
+              "role": "required",
+              "stars": 2472,
+              "pushedAt": "2026-08-11T15:37:42Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "d-multi-agent",
+          "title": "多 Agent 编排的产品视角",
+          "summary": "什么时候需要多个 Agent，什么时候一个循环就够了。复杂度是成本，不是卖点。",
+          "estMinutes": 50,
+          "depth": "optional",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "a-agent"
+          ],
+          "resources": [
+            {
+              "fullName": "humanlayer/12-factor-agents",
+              "url": "https://github.com/humanlayer/12-factor-agents",
+              "kind": "doc",
+              "role": "optional",
+              "stars": 27606,
+              "pushedAt": "2025-09-21T14:37:40Z",
+              "stale": true
+            },
+            {
+              "fullName": "langchain-ai/langchain-academy",
+              "url": "https://github.com/langchain-ai/langchain-academy",
+              "kind": "course",
+              "role": "optional",
+              "stars": 3064,
+              "pushedAt": "2026-11-24T20:36:19Z",
+              "stale": false
+            },
+            {
+              "fullName": "langchain-ai/langgraph",
+              "url": "https://github.com/langchain-ai/langgraph",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 46000,
+              "pushedAt": "2026-12-08T16:55:41Z",
+              "stale": false
+            },
+            {
+              "fullName": "microsoft/ai-agents-for-beginners",
+              "url": "https://github.com/microsoft/ai-agents-for-beginners",
+              "kind": "course",
+              "role": "optional",
+              "stars": 82508,
+              "pushedAt": "2026-12-08T17:04:27Z",
+              "stale": false
+            },
+            {
+              "fullName": "openai/openai-agents-python",
+              "url": "https://github.com/openai/openai-agents-python",
+              "kind": "repo",
+              "role": "required",
+              "stars": 31098,
+              "pushedAt": "2026-12-08T16:50:21Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "d-nondeterminism",
+          "title": "不确定性设计：兜底、重试、置信",
+          "summary": "同一个输入两次输出不同。产品必须为此设计：兜底话术、重试策略、低置信转人工。",
+          "estMinutes": 70,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "d-problem-to-capability"
+          ],
+          "resources": [
+            {
+              "fullName": "humanlayer/12-factor-agents",
+              "url": "https://github.com/humanlayer/12-factor-agents",
+              "kind": "doc",
+              "role": "required",
+              "stars": 27606,
+              "pushedAt": "2025-09-21T14:37:40Z",
+              "stale": true
+            }
+          ]
+        },
+        {
+          "id": "d-prd-ai",
+          "title": "AI 功能 PRD 的差异写法",
+          "summary": "要多写四块：能力边界、失败矩阵、评测口径、成本上限。少写一块，工程就会来问你。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "f-prd",
+            "d-nondeterminism"
+          ],
+          "resources": [
+            {
+              "fullName": "Xander-Xai/X-SuperPlay-AI-Product-Manager-OS",
+              "url": "https://github.com/Xander-Xai/X-SuperPlay-AI-Product-Manager-OS",
+              "kind": "repo",
+              "role": "required",
+              "stars": 0,
+              "pushedAt": "2026-11-14T14:24:53Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "d-problem-to-capability",
+          "title": "把业务问题翻译成模型能力",
+          "summary": "「提升客服效率」不能直接变成「接个大模型」。要拆成可被模型承担的子任务。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "a-prompt"
+          ],
+          "resources": [
+            {
+              "fullName": "aishwaryanr/awesome-generative-ai-guide",
+              "url": "https://github.com/aishwaryanr/awesome-generative-ai-guide",
+              "kind": "repo",
+              "role": "required",
+              "stars": 30554,
+              "pushedAt": "2026-11-02T21:23:41Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "d-trust",
+          "title": "信任设计：引用、可解释、可撤销",
+          "summary": "用户凭什么信它？给出处、给依据、给一键撤销。信任是可以被设计出来的。",
+          "estMinutes": 55,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "d-nondeterminism",
+            "d-ux-patterns"
+          ],
+          "resources": [
+            {
+              "fullName": "anthropics/claude-cookbooks",
+              "url": "https://github.com/anthropics/claude-cookbooks",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 55841,
+              "pushedAt": "2026-11-20T22:16:45Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "d-ux-patterns",
+          "title": "AI 交互范式：对话 / 建议 / 自动",
+          "summary": "三种范式的信任成本和错误代价完全不同。选错范式，再好的模型也救不回来。",
+          "estMinutes": 65,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "d-problem-to-capability"
+          ],
+          "resources": [
+            {
+              "fullName": "anthropics/claude-cookbooks",
+              "url": "https://github.com/anthropics/claude-cookbooks",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 55841,
+              "pushedAt": "2026-11-20T22:16:45Z",
+              "stale": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "eval-engineering",
+      "ordinal": 4,
+      "title": "评测与工程",
+      "entryCriteria": "已经有一个能跑起来、哪怕很粗糙的原型。",
+      "exitArtifact": "一套可复现的评测集、明确的通过线，和一份版本对比记录。",
+      "nodes": [
+        {
+          "id": "e-a-b",
+          "title": "灰度与 A/B 在 AI 产品里的特殊性",
+          "summary": "AI 功能的效果会漂移，A/B 的实验周期和样本量估算不能照搬传统方法。【产出物】一份灰度方案：分流口径 + 主指标与护栏指标 + 样本量估算 + 停止规则（到多少样本、多少天就下结论，不许「再看一周」）。",
+          "estMinutes": 50,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "e-regression",
+            "e-attribution"
+          ],
+          "resources": [
+            {
+              "fullName": "langfuse/langfuse",
+              "url": "https://github.com/langfuse/langfuse",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 38363,
+              "pushedAt": "2026-12-08T17:00:07Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-agent-hardening",
+          "title": "把玩具 Agent 升级为生产级",
+          "summary": "demo 与生产之间隔着五件事：状态与记忆的边界、工具调用的超时/重试/幂等、并发与成本上限、失败时的降级与人工接管、提示词与模型的版本管理。缺任何一件都不该让真实用户碰到。",
+          "estMinutes": 80,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "e-harness",
+            "a-agent-build",
+            "e-observability"
+          ],
+          "resources": [
+            {
+              "fullName": "bytedance/deer-flow",
+              "url": "https://github.com/bytedance/deer-flow",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 86262,
+              "pushedAt": "2026-12-08T14:06:59Z",
+              "stale": false
+            },
+            {
+              "fullName": "datawhalechina/hello-agents",
+              "url": "https://github.com/datawhalechina/hello-agents",
+              "kind": "course",
+              "role": "optional",
+              "stars": 89407,
+              "pushedAt": "2026-12-07T04:14:19Z",
+              "stale": false
+            },
+            {
+              "fullName": "rohitg00/ai-engineering-from-scratch",
+              "url": "https://github.com/rohitg00/ai-engineering-from-scratch",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 82273,
+              "pushedAt": "2026-12-08T10:31:44Z",
+              "stale": false
+            },
+            {
+              "fullName": "NirDiamant/agents-towards-production",
+              "url": "https://github.com/NirDiamant/agents-towards-production",
+              "kind": "course",
+              "role": "required",
+              "stars": 22001,
+              "pushedAt": "2026-11-15T15:18:58Z",
+              "stale": false
+            },
+            {
+              "fullName": "humanlayer/12-factor-agents",
+              "url": "https://github.com/humanlayer/12-factor-agents",
+              "kind": "doc",
+              "role": "required",
+              "stars": 27606,
+              "pushedAt": "2025-09-21T14:37:40Z",
+              "stale": true
+            }
+          ]
+        },
+        {
+          "id": "e-attribution",
+          "title": "归因：指标掉了先问哪三个问题",
+          "summary": "线上指标一动，PM 的第一反应决定后面两小时是白干还是定位到根因。这一节练三问：① 是真跌，还是口径/埋点变了？② 是哪些用户段在跌（分群拆解、辛普森悖论）？③ 是我们的模型/提示词/上游数据变了，还是外部环境变了？【产出物】一份归因记录：现象 → 三个假设 → 各自要查的数据 → 结论与下一步动作（含「无法归因」时怎么收敛）。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "e-metrics"
+          ],
+          "resources": [
+            {
+              "fullName": "eugeneyan/applied-ml",
+              "url": "https://github.com/eugeneyan/applied-ml",
+              "kind": "doc",
+              "role": "optional",
+              "stars": 31040,
+              "pushedAt": "2024-07-18T22:41:02Z",
+              "stale": true
+            },
+            {
+              "fullName": "archlizheng/AIPM-Wiki",
+              "url": "https://github.com/archlizheng/AIPM-Wiki",
+              "kind": "repo",
+              "role": "required",
+              "stars": 597,
+              "pushedAt": "2026-11-06T03:06:35Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-dataset",
+          "title": "评测集构建：黄金集、难例、切片",
+          "summary": "50 条覆盖真实分布的黄金集，比 5000 条随机样本有用得多。难例要专门养。",
+          "estMinutes": 80,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "e-why-eval"
+          ],
+          "resources": [
+            {
+              "fullName": "aishwaryanr/awesome-generative-ai-guide",
+              "url": "https://github.com/aishwaryanr/awesome-generative-ai-guide",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 30554,
+              "pushedAt": "2026-11-02T21:23:41Z",
+              "stale": false
+            },
+            {
+              "fullName": "openai/evals",
+              "url": "https://github.com/openai/evals",
+              "kind": "repo",
+              "role": "required",
+              "stars": 19854,
+              "pushedAt": "2026-04-14T15:29:57Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-harness",
+          "title": "Agent Harness：把 demo 变成有边界的生产力工具",
+          "summary": "Harness 就是包在大模型外面那层控制代码，三件事用代码做、不用提示词叮嘱：① 主循环与工具调用 ② 代码级护栏（拒读敏感文件、送模型前遮蔽 Key、移动机密文件前停下等人批准）③ 偏好记忆与上下文压缩。做完能拿到一个「会干活、有边界、记得住你习惯」的智能体。素材：吴恩达《Agent Harness Engineering》63 分钟短课（deeplearning.ai/courses/agent-harness-engineering，5 节视频 + 实操 + 测验）＋ 其底座 OpenWorker SDK（MIT）＋《12-factor-agents》。",
+          "estMinutes": 90,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "a-agent-build"
+          ],
+          "resources": [
+            {
+              "fullName": "bytedance/deer-flow",
+              "url": "https://github.com/bytedance/deer-flow",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 86262,
+              "pushedAt": "2026-12-08T14:06:59Z",
+              "stale": false
+            },
+            {
+              "fullName": "humanlayer/12-factor-agents",
+              "url": "https://github.com/humanlayer/12-factor-agents",
+              "kind": "doc",
+              "role": "optional",
+              "stars": 27606,
+              "pushedAt": "2025-09-21T14:37:40Z",
+              "stale": true
+            },
+            {
+              "fullName": "andrewyng/openworker",
+              "url": "https://github.com/andrewyng/openworker",
+              "kind": "repo",
+              "role": "required",
+              "stars": 22079,
+              "pushedAt": "2026-12-07T05:23:34Z",
+              "stale": false
+            },
+            {
+              "fullName": "shareAI-lab/learn-claude-code",
+              "url": "https://github.com/shareAI-lab/learn-claude-code",
+              "kind": "repo",
+              "role": "required",
+              "stars": 81446,
+              "pushedAt": "2026-11-15T13:41:46Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-llm-judge",
+          "title": "LLM-as-judge 与人工评审的配比",
+          "summary": "机器评委便宜但有偏，人工贵但可信。关键是知道什么时候必须上人。",
+          "estMinutes": 55,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "e-dataset",
+            "e-metrics"
+          ],
+          "resources": [
+            {
+              "fullName": "openai/evals",
+              "url": "https://github.com/openai/evals",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 19854,
+              "pushedAt": "2026-04-14T15:29:57Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-metrics",
+          "title": "评测指标怎么选",
+          "summary": "准确率、召回、幻觉率、任务成功率、人工采纳率。指标之间会互相打架，要说明取舍。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "e-why-eval"
+          ],
+          "resources": [
+            {
+              "fullName": "EleutherAI/lm-evaluation-harness",
+              "url": "https://github.com/EleutherAI/lm-evaluation-harness",
+              "kind": "repo",
+              "role": "required",
+              "stars": 14622,
+              "pushedAt": "2026-12-07T18:35:22Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-observability",
+          "title": "线上可观测：日志、trace、反馈",
+          "summary": "线上真实失败和评测集里的失败不是同一批。必须能查到每一次调用的完整输入输出。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "a-cost"
+          ],
+          "resources": [
+            {
+              "fullName": "comet-ml/opik",
+              "url": "https://github.com/comet-ml/opik",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 23588,
+              "pushedAt": "2026-12-08T16:54:28Z",
+              "stale": false
+            },
+            {
+              "fullName": "langfuse/langfuse",
+              "url": "https://github.com/langfuse/langfuse",
+              "kind": "repo",
+              "role": "required",
+              "stars": 38363,
+              "pushedAt": "2026-12-08T17:00:07Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-practice",
+          "title": "带数据的练习台：亲手跑出一张真表",
+          "summary": "拿一套现成的虚构制度与 30 条评测样本，亲手做切块对比、失败归因与调优，产出一张「同一批问题 × 不同策略 × 命中率」的表。没有数据的评测只是名词解释。",
+          "estMinutes": 120,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "e-dataset"
+          ],
+          "resources": [
+            {
+              "fullName": "openai/evals",
+              "url": "https://github.com/openai/evals",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 19854,
+              "pushedAt": "2026-04-14T15:29:57Z",
+              "stale": false
+            },
+            {
+              "fullName": "archlizheng/AIPM-Wiki",
+              "url": "https://github.com/archlizheng/AIPM-Wiki",
+              "kind": "repo",
+              "role": "required",
+              "stars": 597,
+              "pushedAt": "2026-11-06T03:06:35Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-regression",
+          "title": "回归评测与版本对比",
+          "summary": "换了模型、改了提示词，必须跑同一套集子对比。没有对比就没有升级。",
+          "estMinutes": 50,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "e-practice",
+            "e-dataset",
+            "e-metrics"
+          ],
+          "resources": [
+            {
+              "fullName": "EleutherAI/lm-evaluation-harness",
+              "url": "https://github.com/EleutherAI/lm-evaluation-harness",
+              "kind": "repo",
+              "role": "required",
+              "stars": 14622,
+              "pushedAt": "2026-12-07T18:35:22Z",
+              "stale": false
+            },
+            {
+              "fullName": "promptfoo/promptfoo",
+              "url": "https://github.com/promptfoo/promptfoo",
+              "kind": "repo",
+              "role": "required",
+              "stars": 28141,
+              "pushedAt": "2026-12-08T16:43:54Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-safety",
+          "title": "安全与合规：注入、越权、PII",
+          "summary": "提示词注入、数据越权、隐私泄露。这三类问题必须在设计阶段就有对策。",
+          "estMinutes": 65,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "e-why-eval"
+          ],
+          "resources": [
+            {
+              "fullName": "anthropics/claude-cookbooks",
+              "url": "https://github.com/anthropics/claude-cookbooks",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 55841,
+              "pushedAt": "2026-11-20T22:16:45Z",
+              "stale": false
+            },
+            {
+              "fullName": "guardrails-ai/guardrails",
+              "url": "https://github.com/guardrails-ai/guardrails",
+              "kind": "repo",
+              "role": "required",
+              "stars": 7676,
+              "pushedAt": "2026-12-01T22:04:48Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "e-why-eval",
+          "title": "为什么 AI 产品必须先有评测",
+          "summary": "没有评测集，就没有「变好了」这个概念。你只能靠感觉，而感觉会被最新的一次 demo 骗。",
+          "estMinutes": 45,
+          "depth": "core",
+          "track": "advanced",
+          "hasLesson": false,
+          "prereqs": [
+            "d-nondeterminism"
+          ],
+          "resources": [
+            {
+              "fullName": "openai/evals",
+              "url": "https://github.com/openai/evals",
+              "kind": "repo",
+              "role": "required",
+              "stars": 19854,
+              "pushedAt": "2026-04-14T15:29:57Z",
+              "stale": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shipping",
+      "ordinal": 5,
+      "title": "落地与商业化",
+      "entryCriteria": "能用数字证明这个功能确实变好了。",
+      "exitArtifact": "一份含成本结构、风险清单、灰度与回滚策略的上线方案，以及一次完整的向上汇报。",
+      "nodes": [
+        {
+          "id": "s-interview",
+          "title": "AI PM 面试题库与答法",
+          "summary": "概念题、设计题、案例题、行为面。设计题考的是你能不能识别失败模式。",
+          "estMinutes": 80,
+          "depth": "core",
+          "track": "career",
+          "hasLesson": false,
+          "prereqs": [
+            "d-case-study",
+            "s-portfolio"
+          ],
+          "resources": [
+            {
+              "fullName": "aishwaryanr/awesome-generative-ai-guide",
+              "url": "https://github.com/aishwaryanr/awesome-generative-ai-guide",
+              "kind": "repo",
+              "role": "required",
+              "stars": 30554,
+              "pushedAt": "2026-11-02T21:23:41Z",
+              "stale": false
+            },
+            {
+              "fullName": "archlizheng/AIPM-Wiki",
+              "url": "https://github.com/archlizheng/AIPM-Wiki",
+              "kind": "repo",
+              "role": "required",
+              "stars": 597,
+              "pushedAt": "2026-11-06T03:06:35Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "s-launch",
+          "title": "上线清单与灰度策略",
+          "summary": "模型版本锁定、回滚开关、监控看板、客服话术。少一项都是事故的种子。",
+          "estMinutes": 55,
+          "depth": "core",
+          "track": "career",
+          "hasLesson": false,
+          "prereqs": [
+            "s-mvp-scope",
+            "e-regression",
+            "e-agent-hardening"
+          ],
+          "resources": [
+            {
+              "fullName": "GoogleCloudPlatform/generative-ai",
+              "url": "https://github.com/GoogleCloudPlatform/generative-ai",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 18047,
+              "pushedAt": "2026-12-08T10:50:23Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "s-mvp-scope",
+          "title": "把 AI 需求切成可验证的 MVP",
+          "summary": "MVP 不是功能少，是「能验证核心假设的最小闭环」。验证什么，先想清楚。",
+          "estMinutes": 55,
+          "depth": "core",
+          "track": "career",
+          "hasLesson": false,
+          "prereqs": [
+            "d-prd-ai",
+            "e-why-eval"
+          ],
+          "resources": [
+            {
+              "fullName": "ZeroOnehub/aipm-skill-pack",
+              "url": "https://github.com/ZeroOnehub/aipm-skill-pack",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 2,
+              "pushedAt": "2026-10-30T11:30:45Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "s-portfolio",
+          "title": "作品集：用结果证明能力",
+          "summary": "一个带评测、带上线、带数字的案例，胜过十个写在简历上的「熟悉大模型」。产出物：一篇项目深挖（背景、你的判断、评测数字、上线结果、复盘），按 AIPM-Wiki 的 templates/ 与 04-interview/preparation/ 里的写法。",
+          "estMinutes": 90,
+          "depth": "core",
+          "track": "career",
+          "hasLesson": false,
+          "prereqs": [
+            "s-launch"
+          ],
+          "resources": [
+            {
+              "fullName": "AliceDel66/ai-pm-roadmap",
+              "url": "https://github.com/AliceDel66/ai-pm-roadmap",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 89,
+              "pushedAt": "2026-11-30T03:34:11Z",
+              "stale": false
+            },
+            {
+              "fullName": "archlizheng/AIPM-Wiki",
+              "url": "https://github.com/archlizheng/AIPM-Wiki",
+              "kind": "repo",
+              "role": "required",
+              "stars": 597,
+              "pushedAt": "2026-11-06T03:06:35Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "s-pricing",
+          "title": "成本结构与定价打包",
+          "summary": "Token 成本、推理成本、人力审核成本。定价要能覆盖最坏情况下的用量。",
+          "estMinutes": 60,
+          "depth": "core",
+          "track": "career",
+          "hasLesson": false,
+          "prereqs": [
+            "a-cost"
+          ],
+          "resources": [
+            {
+              "fullName": "openai/openai-cookbook",
+              "url": "https://github.com/openai/openai-cookbook",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 77733,
+              "pushedAt": "2026-12-08T02:34:39Z",
+              "stale": false
+            }
+          ]
+        },
+        {
+          "id": "s-roi",
+          "title": "ROI 论证与向上汇报",
+          "summary": "老板要的不是准确率提升 12%，是省了多少人力、多做了多少单。",
+          "estMinutes": 50,
+          "depth": "core",
+          "track": "career",
+          "hasLesson": false,
+          "prereqs": [
+            "s-pricing",
+            "f-metrics",
+            "s-launch"
+          ],
+          "resources": [
+            {
+              "fullName": "eugeneyan/applied-ml",
+              "url": "https://github.com/eugeneyan/applied-ml",
+              "kind": "doc",
+              "role": "required",
+              "stars": 31040,
+              "pushedAt": "2024-07-18T22:41:02Z",
+              "stale": true
+            }
+          ]
+        },
+        {
+          "id": "s-tech-collab",
+          "title": "与算法 / 工程的高效协作",
+          "summary": "你不需要会训练模型，但必须能听懂「这个做不了」背后是真做不了还是不想做。",
+          "estMinutes": 50,
+          "depth": "core",
+          "track": "career",
+          "hasLesson": false,
+          "prereqs": [
+            "f-role"
+          ],
+          "resources": [
+            {
+              "fullName": "microsoft/generative-ai-for-beginners",
+              "url": "https://github.com/microsoft/generative-ai-for-beginners",
+              "kind": "course",
+              "role": "optional",
+              "stars": 125087,
+              "pushedAt": "2026-12-08T03:29:22Z",
+              "stale": false
+            },
+            {
+              "fullName": "zenml-io/zenml",
+              "url": "https://github.com/zenml-io/zenml",
+              "kind": "repo",
+              "role": "optional",
+              "stars": 5661,
+              "pushedAt": "2026-12-08T14:54:18Z",
+              "stale": false
+            },
+            {
+              "fullName": "NirDiamant/agents-towards-production",
+              "url": "https://github.com/NirDiamant/agents-towards-production",
+              "kind": "course",
+              "role": "required",
+              "stars": 22001,
+              "pushedAt": "2026-11-15T15:18:58Z",
+              "stale": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
