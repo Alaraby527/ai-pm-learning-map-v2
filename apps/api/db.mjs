@@ -8,6 +8,7 @@ import { dirname } from 'node:path';
 import { LAYERS } from './seed/layers.mjs';
 import { NODES, DEPS } from './seed/nodes.mjs';
 import { RESOURCES, NODE_RESOURCES, VERIFIED_AT } from './seed/resources.mjs';
+import { loadLessons } from './seed/lessons.mjs';
 import { isStale, TRACK_MAX_ORDINAL } from '../../packages/contracts/index.mjs';
 
 const SCHEMA = `
@@ -89,9 +90,63 @@ CREATE TABLE IF NOT EXISTS progress (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS node_lessons (
+  node_id TEXT PRIMARY KEY REFERENCES nodes(id),
+  why TEXT NOT NULL,
+  concepts_json TEXT NOT NULL,
+  digest_json TEXT NOT NULL,
+  task_json TEXT NOT NULL,
+  template_json TEXT NOT NULL,
+  recap_checks_json TEXT NOT NULL,
+  deep_read_json TEXT NOT NULL,
+  authored_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS node_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id TEXT NOT NULL REFERENCES nodes(id),
+  q TEXT NOT NULL,
+  a TEXT NOT NULL,
+  key_points TEXT NOT NULL,
+  level TEXT NOT NULL CHECK (level IN ('remember','understand','apply','analyze')),
+  ordinal INTEGER NOT NULL,
+  UNIQUE (node_id, ordinal)
+);
+
+CREATE TABLE IF NOT EXISTS node_recap (
+  node_id TEXT PRIMARY KEY REFERENCES nodes(id),
+  text TEXT NOT NULL,
+  checks_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_card (
+  node_id TEXT PRIMARY KEY REFERENCES nodes(id),
+  state TEXT NOT NULL CHECK (state IN ('new','learning','review','relearning')),
+  ease REAL NOT NULL,
+  interval_days REAL NOT NULL,
+  due_at TEXT NOT NULL,
+  lapses INTEGER NOT NULL DEFAULT 0,
+  reps INTEGER NOT NULL DEFAULT 0,
+  last_grade INTEGER,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id TEXT NOT NULL REFERENCES nodes(id),
+  grade INTEGER NOT NULL CHECK (grade IN (0,1,2,3)),
+  state_before TEXT NOT NULL,
+  interval_before REAL NOT NULL,
+  at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_nodes_layer ON nodes(layer_id);
 CREATE INDEX IF NOT EXISTS idx_deps_next ON node_deps(next_id);
 CREATE INDEX IF NOT EXISTS idx_candidates_verdict ON candidates(verdict);
+CREATE INDEX IF NOT EXISTS idx_questions_node ON node_questions(node_id);
+CREATE INDEX IF NOT EXISTS idx_review_due ON review_card(due_at);
+CREATE INDEX IF NOT EXISTS idx_review_log_node ON review_log(node_id);
 `;
 
 /**
@@ -223,7 +278,25 @@ export function seed(db, { now = new Date() } = {}) {
       }
     }
   }
+
+  const lessonReport = seedLessons(db, { now });
+  if (lessonReport.skipped.length) {
+    for (const s of lessonReport.skipped) {
+      console.warn(`[seed] 跳过课程 ${s.file}：${s.problems.join('；')}`);
+    }
+  }
   return db;
+}
+
+/**
+ * 装载课程内容。每次调用全量重载（课程是内容，不是用户进度，覆盖安全）。
+ * 结构性不合格的文件会被跳过并写进返回报告的 skipped 里——测试断言 skipped 必须为空，
+ * 服务端只记一行警告，好让写手还没写完的目录不至于把服务卡住。
+ */
+export function seedLessons(db, { now = new Date() } = {}) {
+  const { lessons, skipped } = loadLessons();
+  for (const lesson of lessons) insertLesson(db, lesson, { now });
+  return { loaded: lessons.length, skipped };
 }
 
 export function initDb(file, opts = {}) {
@@ -475,5 +548,207 @@ export function countRows(db) {
     candidates: t('candidates'),
     sync_runs: t('sync_runs'),
     progress: t('progress'),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 学习闭环：课程 / 自测 / 复述 / 复习调度
+//
+// 契约见 AGENTS.md「学习法」与 docs/learning-methods.md §6。
+// due_at 存成 ISO 字符串（答错时是当天 23:59），比较一律用 substr(due_at,1,10)，
+// 这样「当天回炉」和「隔 N 天」能在同一条查询里正确排序。
+// ---------------------------------------------------------------------------
+
+/** 本地日期（Asia/Shanghai）的 YYYY-MM-DD。复习队列按天比较，不用 UTC。 */
+export function todayStr(now = new Date()) {
+  return now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' });
+}
+
+function dayAfter(dateStr, days) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function parseJson(raw, fallback) {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+/** 写入一个节点的课。同一节点重复写入会整份替换（幂等，供 seed 复跑）。 */
+export function insertLesson(db, lesson, { now = new Date() } = {}) {
+  const { node_id: nodeId, why, concepts, digest, task, template, recap_checks: recapChecks, deep_read: deepRead } = lesson;
+  if (!nodeId || typeof why !== 'string') throw new Error('课缺少 node_id 或 why');
+  db.prepare('DELETE FROM node_questions WHERE node_id = ?').run(nodeId);
+  db.prepare('DELETE FROM node_lessons WHERE node_id = ?').run(nodeId);
+  db.prepare(
+    `INSERT INTO node_lessons (node_id,why,concepts_json,digest_json,task_json,template_json,recap_checks_json,deep_read_json,authored_at)
+     VALUES (?,?,?,?,?,?,?,?,?)`
+  ).run(
+    nodeId,
+    why,
+    JSON.stringify(concepts ?? []),
+    JSON.stringify(digest ?? []),
+    JSON.stringify(task ?? {}),
+    JSON.stringify(template ?? {}),
+    JSON.stringify(recapChecks ?? []),
+    JSON.stringify(deepRead ?? []),
+    now.toISOString()
+  );
+  const questions = lesson.questions ?? [];
+  const ins = db.prepare('INSERT INTO node_questions (node_id,q,a,key_points,level,ordinal) VALUES (?,?,?,?,?,?)');
+  questions.forEach((q, i) => {
+    ins.run(nodeId, q.q, q.a, JSON.stringify(q.key_points ?? []), q.level, i + 1);
+  });
+  ensureReviewCard(db, nodeId, { now });
+  return { nodeId, questions: questions.length };
+}
+
+/** 读一个节点的完整课（含题目）；没有课返回 null。 */
+export function getLesson(db, nodeId) {
+  const row = db.prepare('SELECT * FROM node_lessons WHERE node_id = ?').get(nodeId);
+  if (!row) return null;
+  return {
+    nodeId: row.node_id,
+    why: row.why,
+    concepts: parseJson(row.concepts_json, []),
+    digest: parseJson(row.digest_json, []),
+    task: parseJson(row.task_json, {}),
+    template: parseJson(row.template_json, {}),
+    recapChecks: parseJson(row.recap_checks_json, []),
+    deepRead: parseJson(row.deep_read_json, []),
+    authoredAt: row.authored_at,
+    questions: db
+      .prepare('SELECT id, q, a, key_points, level, ordinal FROM node_questions WHERE node_id = ? ORDER BY ordinal')
+      .all(nodeId)
+      .map((q) => ({ ...q, key_points: parseJson(q.key_points, []) })),
+  };
+}
+
+export function getRecap(db, nodeId) {
+  const row = db.prepare('SELECT * FROM node_recap WHERE node_id = ?').get(nodeId);
+  if (!row) return null;
+  return { nodeId: row.node_id, text: row.text, checks: parseJson(row.checks_json, []), updatedAt: row.updated_at };
+}
+
+export function setRecap(db, nodeId, text, checks, { now = new Date() } = {}) {
+  if (!db.prepare('SELECT 1 FROM nodes WHERE id = ?').get(nodeId)) throw new Error(`节点不存在：${nodeId}`);
+  db.prepare(
+    `INSERT INTO node_recap (node_id,text,checks_json,updated_at) VALUES (?,?,?,?)
+     ON CONFLICT(node_id) DO UPDATE SET text=excluded.text, checks_json=excluded.checks_json, updated_at=excluded.updated_at`
+  ).run(nodeId, String(text ?? ''), JSON.stringify(checks ?? []), now.toISOString());
+  return getRecap(db, nodeId);
+}
+
+/** 没有复习卡就建一张（新卡当天到期，直接进今天的队列）。 */
+export function ensureReviewCard(db, nodeId, { now = new Date() } = {}) {
+  const existing = db.prepare('SELECT * FROM review_card WHERE node_id = ?').get(nodeId);
+  if (existing) return existing;
+  db.prepare(
+    `INSERT INTO review_card (node_id,state,ease,interval_days,due_at,lapses,reps,last_grade,updated_at)
+     VALUES (?,'new',2.5,0,?,0,0,NULL,?)`
+  ).run(nodeId, todayStr(now), now.toISOString());
+  return db.prepare('SELECT * FROM review_card WHERE node_id = ?').get(nodeId);
+}
+
+export function getReviewCard(db, nodeId) {
+  const card = db.prepare('SELECT * FROM review_card WHERE node_id = ?').get(nodeId);
+  if (!card) return null;
+  return {
+    nodeId: card.node_id,
+    state: card.state,
+    ease: card.ease,
+    intervalDays: card.interval_days,
+    dueAt: card.due_at,
+    lapses: card.lapses,
+    reps: card.reps,
+    lastGrade: card.last_grade,
+    updatedAt: card.updated_at,
+  };
+}
+
+/**
+ * 打分并推进复习卡（ease 版 MVP）。
+ * 0 忘了 / 1 难 = 答错：ease -0.2（下限 1.3），当天 23:59 回炉，state=relearning。
+ * 2 记得 / 3 简单 = 答对：interval = max(1, round(上次间隔 × ease))，3 额外乘 1.3、ease +0.15（上限 2.8）。
+ */
+export function gradeReview(db, nodeId, grade, { now = new Date() } = {}) {
+  const g = Number(grade);
+  if (![0, 1, 2, 3].includes(g)) throw new Error(`非法评分：${grade}（只能是 0/1/2/3）`);
+  const card = ensureReviewCard(db, nodeId, { now });
+  const today = todayStr(now);
+  const correct = g >= 2;
+  let ease = card.ease;
+  let interval;
+  let state;
+  let lapses = card.lapses;
+  if (!correct) {
+    ease = Math.max(1.3, ease - 0.2);
+    interval = 0;
+    state = 'relearning';
+    lapses += 1;
+  } else {
+    if (g === 3) ease = Math.min(2.8, ease + 0.15);
+    // 契约（AGENTS.md）：新卡或上次间隔不足 1 天时，先给 1 天——第一次复习不该隔太久。
+    const fresh = card.state === 'new' || card.interval_days < 1;
+    const next = fresh ? 1 : card.interval_days * ease * (g === 3 ? 1.3 : 1.0);
+    interval = Math.min(180, Math.max(1, Math.round(next)));
+    state = 'review';
+  }
+  const dueAt = correct ? dayAfter(today, interval) : `${today}T23:59:00`;
+  db.prepare(
+    'UPDATE review_card SET state=?,ease=?,interval_days=?,due_at=?,lapses=?,reps=?,last_grade=?,updated_at=? WHERE node_id=?'
+  ).run(state, ease, interval, dueAt, lapses, card.reps + 1, g, now.toISOString(), nodeId);
+  db.prepare('INSERT INTO review_log (node_id,grade,state_before,interval_before,at) VALUES (?,?,?,?,?)').run(
+    nodeId,
+    g,
+    card.state,
+    card.interval_days,
+    now.toISOString()
+  );
+  return getReviewCard(db, nodeId);
+}
+
+/** 今天到期的复习卡（跨节点混排），带节点标题与层，供首页队列直接渲染。 */
+export function listDueReviews(db, { today = todayStr(), limit = 20 } = {}) {
+  return db
+    .prepare(
+      `SELECT c.node_id, c.state, c.ease, c.interval_days, c.due_at, c.reps, c.lapses,
+              n.title, n.layer_id, n.est_minutes,
+              (SELECT COUNT(*) FROM node_lessons l WHERE l.node_id = c.node_id) AS has_lesson
+         FROM review_card c
+         JOIN nodes n ON n.id = c.node_id
+        WHERE substr(c.due_at, 1, 10) <= ?
+        ORDER BY c.due_at, c.node_id
+        LIMIT ?`
+    )
+    .all(today, limit)
+    .map((r) => ({
+      nodeId: r.node_id,
+      title: r.title,
+      layerId: r.layer_id,
+      estMinutes: r.est_minutes,
+      state: r.state,
+      ease: r.ease,
+      intervalDays: r.interval_days,
+      dueAt: r.due_at,
+      reps: r.reps,
+      lapses: r.lapses,
+      hasLesson: r.has_lesson > 0,
+    }));
+}
+
+export function countLearnRows(db, { today = todayStr() } = {}) {
+  const t = (table) => db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get().c;
+  return {
+    node_lessons: t('node_lessons'),
+    node_questions: t('node_questions'),
+    node_recap: t('node_recap'),
+    review_card: t('review_card'),
+    review_log: t('review_log'),
+    due_today: db.prepare('SELECT COUNT(*) AS c FROM review_card WHERE substr(due_at,1,10) <= ?').get(today).c,
   };
 }

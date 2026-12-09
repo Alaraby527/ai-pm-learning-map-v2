@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../apps/api/db.mjs';
+import { loadLessons } from '../apps/api/seed/lessons.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:4317';
 const DB_PATH = fileURLToPath(new URL('../data/app.db', import.meta.url));
@@ -132,6 +133,22 @@ async function layerContent() {
   }
 }
 
+// ── 第 2 层（续）：学习闭环的内容契约与三层对账 ────────────────
+async function layerLearn() {
+  const db = openDb(DB_PATH);
+  const rows = (sql) => db.prepare(sql).get().c;
+  const { lessons, skipped: badLessons } = loadLessons();
+  const dbLessons = rows('SELECT COUNT(*) c FROM node_lessons');
+  const dbQuestions = rows('SELECT COUNT(*) c FROM node_questions');
+  const dbCards = rows('SELECT COUNT(*) c FROM review_card');
+  const health = await get('/api/health');
+  const fileQuestions = lessons.reduce((s, l) => s + l.questions.length, 0);
+  check('content', '每份课都通过契约体检（零跳过）', badLessons.length === 0, badLessons.length ? JSON.stringify(badLessons[0]) : `合格 ${lessons.length} 份`);
+  check('content', '课程文件数 == 数据库行数 == /api/health', dbLessons === lessons.length && health.body.learn.node_lessons === lessons.length, `db=${dbLessons} file=${lessons.length} api=${health.body.learn.node_lessons}`);
+  check('content', '自测题数 == 文件题目总数 == /api/health', dbQuestions === fileQuestions && health.body.learn.node_questions === fileQuestions, `db=${dbQuestions} file=${fileQuestions} api=${health.body.learn.node_questions}`);
+  check('content', '每个有课的节点都排进了复习队列', dbCards === dbLessons && health.body.learn.due_today === dbLessons, `cards=${dbCards} lessons=${dbLessons} due=${health.body.learn.due_today}`);
+}
+
 // ── 第 3 层：真实前端路径 ──────────────────────────────────────
 async function layerPage() {
   const db = openDb(DB_PATH);
@@ -170,6 +187,33 @@ async function layerPage() {
     check('page', '计划页说明了为什么天数多于总时长÷每日时长', planDom.includes('容量装不满'), '');
   }
 
+  // 节点页：七段内容必须真的渲染出来，且不许把学习推回外链
+  const nodeDom = browserDom('/node.html?id=f-role');
+  if (!nodeDom) {
+    skipped += 1;
+    results.push({ layer: 'page', name: '节点页渲染出七段内容', skipped: true, detail: '本机没有可用无头浏览器' });
+  } else {
+    // 标题必须与 apps/web/node.js 里 section('…') 的字面一致，否则检查会自己骗自己
+    const marks = ['先猜一下', '为什么学这个', '核心概念', '精选要点与出处', '动手任务', '产出物模板', '自测题', '三句话复述', '这次复习', '深入阅读'];
+    const missing = marks.filter((m) => !nodeDom.includes(m));
+    const pushback = ['请参阅', '阅读原文', '详见', '英文原文'].filter((m) => nodeDom.includes(m));
+    check('page', '节点页渲染出七段内容', missing.length === 0, missing.length ? `缺：${missing.join('、')}` : `${marks.length} 段齐全`);
+    check('page', '节点页没有把学习推回外链', pushback.length === 0, pushback.join('、'));
+  }
+
+  // 首页复习队列：必须显示今天到期张数，且数字与 API 一致
+  const homeDom = browserDom('/');
+  if (!homeDom) {
+    skipped += 1;
+    results.push({ layer: 'page', name: '首页复习队列显示到期张数', skipped: true, detail: '本机没有可用无头浏览器' });
+  } else {
+    const m = homeDom.match(/id="due-count">([^<]+)</);
+    const shown = m ? Number(m[1].trim()) : NaN;
+    const api = await get('/api/review?limit=3');
+    check('page', '首页复习队列显示到期张数', shown === api.body.counts.due_today && shown > 0, `html=${m ? m[1].trim() : '未找到'} api=${api.body.counts.due_today}`);
+    check('page', '首页复习队列渲染出前三张卡', (homeDom.match(/node\.html\?id=/g) ?? []).length >= api.body.items.length && api.body.items.length > 0, `items=${api.body.items.length}`);
+  }
+
   for (const path of ['/plan.html', '/node.html?id=a-rag', '/candidates.html', '/contracts.js', '/style.css']) {
     const r = await get(path);
     check('page', `${path} 可访问`, r.status === 200, `HTTP ${r.status}`);
@@ -203,5 +247,6 @@ function report() {
 
 layerState();
 await layerContent();
+await layerLearn();
 await layerPage();
 process.exit(report() ? 0 : 1);

@@ -81,3 +81,12 @@
 - [x] T50 把 A/B 由选学升为必学（e-a-b：depth optional → core）
 - [x] T51 D12 修复：github.mjs 的 makeClient 对 token 做 Latin-1 体检并抛出可读错误
 - [x] T52 复验：node --test 81/81；三层验收 22/22（验收脚本必须带上 GITHUB_TOKEN 运行）
+
+## 学习闭环：站点内学完 + 会用（2026-12-09，用户 m02975 / m02989 / m03035）
+- [x] T53 新增 5 张表与访问器：node_lessons / node_questions / node_recap / review_card / review_log，+3 个索引；幂等装载、UPSERT、ease 版调度、到期查询、行数统计
+- [x] T54 课程契约校验器 apps/api/seed/lessons.mjs：validateLesson（字数/结构/来源白名单/禁推回外链/至少一道 apply+analyze）+ loadLessons；20 份课零跳过
+- [x] T55 三个端点：GET /api/node/:id 一次返回课+复述+复习卡、GET /api/review（今日队列）、POST /api/review（打分）、POST /api/recap；/api/health 增加 learn 行数
+- [x] T56 节点页重写为「老师」：先猜一下 → 为什么学 → 核心概念 → 要点与出处 → 动手任务 → 产出物模板 → 自测题 → 三句话复述 → 这次复习 → 深入阅读；产出物草稿存 localStorage + 一键复制 Markdown
+- [x] T57 首页复习队列（跨节点混排、只显示前三张）+ 课程页样式进 tailwind.src.css 并重新编译
+- [x] T58 tests/learn.test.mjs 13 条（含「垃圾课必须被拦下」与三层一致性）；node --test 96/96
+- [x] T59 三层验收脚本新增 8 项学习闭环检查（内容契约/三层对账/节点页 10 段渲染/首页队列显示）；30/30 全过，证据 docs/evidence/acceptance-learn.txt

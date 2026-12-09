@@ -1,15 +1,35 @@
-import { STATUS_LABELS, STATUSES } from '/contracts.js';
+/**
+ * 节点页：把一份课教完。
+ *
+ * 这一页的原则是「老师，不是跳板」（AGENTS.md）：正文全部在站内，
+ * 外链只出现在最后的「深入阅读」，而且必须写清看哪几节。
+ * 七段结构：为什么学 / 核心概念 / 精选要点与出处 / 动手任务 / 产出物模板 /
+ * 自测题 / 三句话复述，外加开头的「先猜一下」和结尾的复习打分。
+ */
+import {
+  STATUS_LABELS, STATUSES, QUESTION_LEVEL_LABELS, GRADE_LABELS, REVIEW_STATE_LABELS,
+} from '/contracts.js';
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 const id = new URLSearchParams(location.search).get('id');
 const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
 function fmtDate(iso) {
   if (!iso) return '未知';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '未知' : d.toLocaleDateString('zh-CN');
+}
+
+/** 有标题的分段。第四段起都是「学完就读得懂」的内容，不许出现外链。 */
+function section(title, body, extra = '') {
+  return `<div class="block">
+    <div class="section-title">${esc(title)}</div>
+    ${extra}
+    ${body}
+  </div>`;
 }
 
 function resourceRow(r) {
@@ -38,11 +58,143 @@ function renderStaleReview(node, resources) {
   const staleOnes = resources.filter((r) => r.stale);
   if (!staleOnes.length) return '';
   return `
-    <div class="alert alert-soft alert-warning spaced">
+    <div class="note warn spaced">
       <b>这个节点你标了「已完成」，但它有 ${staleOnes.length} 个资源已被标记为可能过时：</b>
       ${staleOnes.map((r) => esc(r.full_name)).join('、')}。
       建议复查一遍 —— 你已经学到的东西不会白费，但这些资源里的工具和做法可能已经变了。
     </div>`;
+}
+
+/** ② 核心概念：编号 + 标题 + 正文（场景 → 人话定义 → 反例）。 */
+function renderConcepts(concepts) {
+  return concepts
+    .map(
+      (c, i) => `<div class="concept">
+        <div class="concept-head">
+          <span class="concept-num">${i + 1}</span>
+          <span class="concept-title">${esc(c.title)}</span>
+        </div>
+        <div class="concept-body">${esc(c.body)}</div>
+      </div>`
+    )
+    .join('');
+}
+
+/** ③ 精选要点与出处：要点是我写的中文，出处只用来让你能核对，不是让你去读。 */
+function renderPoints(digest) {
+  return `<div class="points">${digest
+    .map(
+      (d) => `<div class="point">${esc(d.point)}
+        <div class="point-src">出处：${esc(d.source)}</div>
+      </div>`
+    )
+    .join('')}</div>`;
+}
+
+/** ④ 动手任务：30–60 分钟能做完、有可验收产出。 */
+function renderTask(task) {
+  if (!task?.goal) return '';
+  return `<div class="card">
+    <b>${esc(task.goal)}</b>
+    <ul class="steps">${(task.steps ?? []).map((s) => `<li><span>${esc(s)}</span></li>`).join('')}</ul>
+    <div class="task-meta">
+      <span>预计 <b>${esc(task.minutes)}</b> 分钟</span>
+      <span>产出物：<b>${esc(task.deliverable)}</b></span>
+    </div>
+  </div>`;
+}
+
+/** ⑤ 产出物模板：可填写、可复制成 Markdown 存档（草稿存在本机浏览器里）。 */
+function renderTemplate(nodeId, template) {
+  if (!template?.title) return '';
+  const fields = template.fields ?? [];
+  return `<div class="card">
+    <b>${esc(template.title)}</b>
+    <div class="fields">
+      ${fields
+        .map(
+          (f) => `<label class="field" data-label="${esc(f.label)}">
+            <span>${esc(f.label)}</span>
+            <textarea rows="2" data-artifact="${esc(f.label)}" placeholder="${esc(f.hint ?? '')}"></textarea>
+          </label>`
+        )
+        .join('')}
+    </div>
+    <div class="row-actions spaced">
+      <button class="btn btn-primary" id="art-save">存草稿</button>
+      <button class="btn" id="art-copy">复制成 Markdown</button>
+      <span class="due-line" id="art-state"></span>
+    </div>
+  </div>`;
+}
+
+/** ⑥ 自测题：答案默认折起来，先自己想完再展开。 */
+function renderQuestions(questions) {
+  if (!questions?.length) return '';
+  return questions
+    .map(
+      (q) => `<div class="qa">
+        <div class="qa-head">
+          <span class="badge">${esc(QUESTION_LEVEL_LABELS[q.level] ?? q.level)}</span>
+          <span class="qa-q">${esc(q.q)}</span>
+        </div>
+        <div class="qa-body">
+          <details>
+            <summary class="fold">想完了，看答案</summary>
+            <p>${esc(q.a)}</p>
+            ${q.key_points?.length ? `<div class="keys">要点：${esc(q.key_points.join('；'))}</div>` : ''}
+          </details>
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+/** ⑦ 三句话复述：自己讲一遍 + 按判据自评，这是「学会」与「看懂」的分界线。 */
+function renderRecap(lesson, recap) {
+  const checks = lesson.recapChecks ?? [];
+  return `<div class="card">
+    <b>用三句话把这个节点讲给别人听</b>
+    <p class="sub spaced">写不出来就是还没学会 —— 这句话是字面意思，不是修辞。</p>
+    <textarea class="recap-box" id="recap-text" rows="4" placeholder="第一句：它解决什么问题。第二句：怎么做。第三句：怎么知道做对了。">${esc(
+      recap?.text ?? ''
+    )}</textarea>
+    <div class="checks">${checks
+      .map(
+        (c, i) => `<label><input type="checkbox" data-check="${i}" ${recap?.checks?.[i] ? 'checked' : ''}><span>${esc(c)}</span></label>`
+      )
+      .join('')}</div>
+    <div class="row-actions spaced">
+      <button class="btn btn-primary" id="recap-save">保存复述</button>
+      <span class="due-line" id="recap-state">${recap ? `上次保存：${esc(fmtDate(recap.updatedAt))}` : '还没保存过'}</span>
+    </div>
+  </div>`;
+}
+
+/** 结尾：复习打分。这是间隔重复的入口，打完就知道下次什么时候再见到它。 */
+function renderReview(review) {
+  return `<div class="card">
+    <b>这次学完，感觉怎么样？</b>
+    <p class="sub spaced">按真实感受点，不许点「简单」骗自己 —— 打分会决定它隔多久再出现。</p>
+    <div class="grades">${[0, 1, 2, 3]
+      .map((g) => `<button class="btn" data-grade="${g}">${esc(GRADE_LABELS[g])}</button>`)
+      .join('')}</div>
+    <div class="due-line" id="grade-state">${
+      review ? `当前状态：${esc(REVIEW_STATE_LABELS[review.state] ?? review.state)} / 下次复习：${esc(review.dueAt.slice(0, 10))}` : ''
+    }</div>
+  </div>`;
+}
+
+/** 深入阅读：全站唯一允许放外链的地方，且必须写清看哪几节。 */
+function renderDeepRead(deepRead) {
+  if (!deepRead?.length) return '';
+  const langLabel = (l) => (l === 'zh' ? '【中文】' : l === 'en' ? '【英文】' : `【${l}】`);
+  return `<ul class="req">${deepRead
+    .map(
+      (d) => `<li><span>${esc(langLabel(d.lang))}<b>${esc(d.resource)}</b></span><span class="who">${esc(d.what)}</span></li>`
+    )
+    .join('')}</ul>
+    <p class="table-note">想核对我的说法时再看这些 —— 正文里的东西已经讲完了，不点开也不影响学完这一节点。</p>`;
 }
 
 async function main() {
@@ -56,7 +208,7 @@ async function main() {
     $('#detail').innerHTML = `<p class="muted-row err">${esc(e.error ?? `HTTP ${res.status}`)}</p>`;
     return;
   }
-  const { node, layer, prereqs, unlocks, resources } = await res.json();
+  const { node, layer, prereqs, unlocks, resources, lesson, recap, review } = await res.json();
 
   // 前置/解锁列表拿到的只有节点 id。直接显示 id（比如 a-agent）对人不友好，
   // 所以再取一次地图把 id 换成标题；取不到就退回显示 id，不阻塞主内容。
@@ -73,6 +225,34 @@ async function main() {
   const label = (nid) => titles[nid] ?? nid;
 
   document.title = `${node.title} · AI 产品经理学习地图`;
+  const lessonHTML = lesson
+    ? [
+        // 先猜一下：预先测试的作用是让后面读到的内容有挂钩，不记分也不给负反馈。
+        section(
+          '先猜一下',
+          `<div class="qa"><div class="qa-head"><span class="badge badge-soft">先猜，别查</span><span class="qa-q">${esc(
+            lesson.questions[0].q
+          )}</span></div>
+            <div class="qa-body"><details><summary class="fold">猜完了，看我猜得差多远</summary><p>${esc(
+              lesson.questions[0].a
+            )}</p></details></div></div>`,
+          '<p class="sub">读完下面再看这题，你会发现「猜错的地方」才是你真正学到的地方。</p>'
+        ),
+        section('为什么学这个', `<div class="card"><p class="concept-body">${esc(lesson.why)}</p></div>`),
+        section('核心概念', renderConcepts(lesson.concepts)),
+        section('精选要点与出处', renderPoints(lesson.digest)),
+        section('动手任务', renderTask(lesson.task)),
+        section('产出物模板', renderTemplate(node.id, lesson.template)),
+        section('自测题', renderQuestions(lesson.questions)),
+        section('三句话复述', renderRecap(lesson, recap)),
+        section('这次复习', renderReview(review)),
+        section('深入阅读', renderDeepRead(lesson.deepRead)),
+      ].join('')
+    : section(
+        '这一节点还没写课',
+        '<div class="note">我先写了前两层共 20 个节点（PM 基本功 8 个 + AI 认知 12 个）的课，这一节点还没轮到 —— 现在以这个节点的课程为准去学，可以先去地图里挑写了课的节点。</div>'
+      );
+
   $('#detail').innerHTML = `
     <p class="crumb">L${layer.ordinal} · ${esc(layer.title)}</p>
     <h1>${esc(node.title)}</h1>
@@ -84,11 +264,10 @@ async function main() {
       <div class="stat"><b>${unlocks.length}</b>解锁后续</div>
     </div>
     <div class="statuses spaced" id="prog">
-      ${STATUSES.map(
-        (s) => `<button data-status="${s}" aria-pressed="${s === node.status}">${STATUS_LABELS[s]}</button>`
-      ).join('')}
+      ${STATUSES.map((s) => `<button data-status="${s}" aria-pressed="${s === node.status}">${STATUS_LABELS[s]}</button>`).join('')}
     </div>
-    ${renderStaleReview(node, resources)}`;
+    ${renderStaleReview(node, resources)}
+    ${lessonHTML}`;
 
   $('#prog').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-status]');
@@ -105,6 +284,8 @@ async function main() {
     }
     $('#prog').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
   });
+
+  bindLesson(node);
 
   $('#prereqs').innerHTML = prereqs.length
     ? `<h2 class="section-title">先学这些</h2>
@@ -126,6 +307,78 @@ async function main() {
         .map((u) => `<li><a href="/node.html?id=${encodeURIComponent(u)}">${esc(label(u))}</a><span class="who">${esc(u)}</span></li>`)
         .join('')}</ul>`
     : '<div class="note">这是终点节点，没有后续依赖。</div>';
+}
+
+/** 产出物草稿、复述、复习打分的交互。任何一步失败都只影响它自己，不阻塞别的。 */
+function bindLesson(node) {
+  const artKey = `artifact:${node.id}`;
+  const artFields = $$('textarea[data-artifact]');
+  try {
+    const saved = JSON.parse(localStorage.getItem(artKey) ?? '{}');
+    for (const el of artFields) if (saved[el.dataset.artifact]) el.value = saved[el.dataset.artifact];
+  } catch {
+    /* 存不上就当成空的，不影响填 */
+  }
+
+  const artSave = $('#art-save');
+  if (artSave) {
+    artSave.addEventListener('click', () => {
+      const data = Object.fromEntries(artFields.map((el) => [el.dataset.artifact, el.value]));
+      try {
+        localStorage.setItem(artKey, JSON.stringify(data));
+        $('#art-state').textContent = `已存在本机浏览器（${new Date().toLocaleTimeString('zh-CN')}）`;
+      } catch {
+        $('#art-state').textContent = '这台浏览器不让存（可能是隐私模式），请用「复制成 Markdown」自己留档。';
+      }
+    });
+  }
+  const artCopy = $('#art-copy');
+  if (artCopy) {
+    artCopy.addEventListener('click', async () => {
+      const md = artFields.map((el) => `## ${el.dataset.artifact}\n${el.value || '（待填）'}`).join('\n\n');
+      try {
+        await navigator.clipboard.writeText(md);
+        $('#art-state').textContent = '已复制到剪贴板，粘到你的文档里就能交。';
+      } catch {
+        $('#art-state').textContent = '剪贴板不可用（只允许在 https 或 localhost 用），请手动选中复制。';
+      }
+    });
+  }
+
+  const recapSave = $('#recap-save');
+  if (recapSave) {
+    recapSave.addEventListener('click', async () => {
+      const checks = $$('input[data-check]').map((el) => el.checked);
+      const r = await fetch('/api/recap', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nodeId: node.id, text: $('#recap-text').value, checks }),
+      });
+      const body = await r.json().catch(() => ({}));
+      $('#recap-state').textContent = r.ok
+        ? `已保存。自评勾了 ${checks.filter(Boolean).length}/${checks.length} 条 —— 没勾上的就是下次要补的。`
+        : `保存失败：${body.error ?? r.status}`;
+    });
+  }
+
+  const grades = $$('[data-grade]');
+  if (grades.length) {
+    for (const btn of grades) {
+      btn.addEventListener('click', async () => {
+        const r = await fetch('/api/review', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ nodeId: node.id, grade: Number(btn.dataset.grade) }),
+        });
+        const card = await r.json().catch(() => ({}));
+        $('#grade-state').textContent = r.ok
+          ? `记下了：${GRADE_LABELS[card.grade ?? btn.dataset.grade]} → ${REVIEW_STATE_LABELS[card.state] ?? card.state}，下次复习 ${String(
+              card.dueAt ?? ''
+            ).slice(0, 10)}（间隔 ${card.intervalDays ?? 0} 天）`
+          : `打分失败：${card.error ?? r.status}`;
+      });
+    }
+  }
 }
 
 main().catch((err) => {

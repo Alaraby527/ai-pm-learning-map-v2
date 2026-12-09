@@ -257,6 +257,28 @@ function bindEvents() {
   });
 }
 
+/**
+ * 今天的复习队列。跨节点混排（不按层也不按顺序），因为交错练习比重读一遍有效。
+ * 这一块单独失败不影响地图 —— 学习闭环坏了，地图还得能看。
+ */
+async function loadDue() {
+  const res = await fetch('/api/review?limit=3');
+  if (!res.ok) throw new Error(`复习队列读取失败：HTTP ${res.status}`);
+  const { counts, items } = await res.json();
+  $('#due-count').textContent = String(counts.due_today ?? 0);
+  $('#due-list').innerHTML = items.length
+    ? `<div class="grid gap-2 sm:grid-cols-3">${items
+        .map(
+          (r) => `<a class="block border-2 border-ink bg-white p-3 shadow-hard-sm transition hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-hard" href="/node.html?id=${encodeURIComponent(r.nodeId)}">
+            <span class="text-sm font-extrabold">${esc(r.title)}</span>
+            <span class="mt-1 block text-[11px] text-muted">${esc(r.nodeId)} · 第 ${r.reps} 次复习${r.state === 'relearning' ? ' · 上次答错' : ''}</span>
+          </a>`
+        )
+        .join('')}</div>
+       <p class="mt-2 text-[11px] text-muted">只显示前三张，进任意一个节点页都能看到全部到期项。</p>`
+    : '<p class="py-2 text-sm text-muted">今天没有到期的复习卡。学完一个节点、给它打个分，它就会在这里排队。</p>';
+}
+
 (async function main() {
   // 先绑事件再加载数据：这样即使首屏请求失败，视图切换、同步按钮、过时抽屉、重试都还是活的。
   bindEvents();
@@ -266,5 +288,11 @@ function bindEvents() {
   } catch (err) {
     showError(err.message);
     console.error(err);
+  }
+  try {
+    await loadDue();
+  } catch (err) {
+    const box = $('#due-list');
+    if (box) box.innerHTML = `<p class="py-2 text-sm text-danger">${esc(err.message)}</p>`;
   }
 })();

@@ -10,6 +10,7 @@ import {
   getMap, getNode, getStats, listResources, listCandidates, getCandidate,
   confirmCandidate, rejectCandidate, setProgress, getProgress,
   listSyncRuns, lastSyncRun, initDb,
+  getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr,
 } from './db.mjs';
 import { buildPlan } from './plan.mjs';
 import { makeClient } from './github.mjs';
@@ -102,7 +103,12 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
     const { pathname, searchParams } = url;
 
     if (pathname === '/api/health') {
-      return json(res, 200, { ok: true, now: new Date().toISOString(), rows: getStats(db, { maxOrdinal: 5 }) });
+      return json(res, 200, {
+        ok: true,
+        now: new Date().toISOString(),
+        rows: getStats(db, { maxOrdinal: 5 }),
+        learn: countLearnRows(db),
+      });
     }
 
     if (pathname === '/api/map' && req.method === 'GET') {
@@ -121,7 +127,45 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       }
       const data = getNode(db, id);
       if (!data) return json(res, 404, { error: `节点不存在：${id}` });
-      return json(res, 200, data);
+      // 课、复述、复习卡三块都挂在这个端点里，节点页一次请求就能渲染完整。
+      return json(res, 200, {
+        ...data,
+        lesson: getLesson(db, id),
+        recap: getRecap(db, id),
+        review: getReviewCard(db, id),
+      });
+    }
+
+    // 复习队列：今天到期的卡（跨节点混排）。limit 只影响单个节点页旁边的「接下来复习」列表。
+    if (pathname === '/api/review' && req.method === 'GET') {
+      const limit = Number(searchParams.get('limit') ?? 20);
+      return json(res, 200, {
+        today: todayStr(),
+        counts: countLearnRows(db),
+        items: listDueReviews(db, { limit: Number.isFinite(limit) ? Math.min(Math.max(limit, 1), 100) : 20 }),
+      });
+    }
+
+    if (pathname === '/api/review' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.nodeId) return json(res, 400, { error: '缺少 nodeId' });
+      try {
+        return json(res, 200, { ok: true, ...gradeReview(db, body.nodeId, body.grade) });
+      } catch (err) {
+        return json(res, 400, { error: err.message });
+      }
+    }
+
+    if (pathname === '/api/recap' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.nodeId) return json(res, 400, { error: '缺少 nodeId' });
+      if (typeof body.text !== 'string') return json(res, 400, { error: '缺少 text' });
+      const checks = Array.isArray(body.checks) ? body.checks.map(Boolean) : [];
+      try {
+        return json(res, 200, { ok: true, recap: setRecap(db, body.nodeId, body.text, checks) });
+      } catch (err) {
+        return json(res, 400, { error: err.message });
+      }
     }
 
     if (pathname === '/api/plan' && req.method === 'GET') {
@@ -210,6 +254,8 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
           stats: getStats(db, { maxOrdinal: 5 }),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,
           now: new Date().toISOString(),
+          dueCount: countLearnRows(db).due_today,
+          reviewItems: listDueReviews(db, { limit: 3 }),
         });
       }
       if (url.pathname === '/contracts.js') {

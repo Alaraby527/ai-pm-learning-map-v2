@@ -35,6 +35,11 @@
 - 候选：`candidates(id, full_name, stars, pushed_at, score, verdict, reason, discovered_at, reviewed_at)`
 - 同步记录：`sync_runs(id, kind, started_at, finished_at, fetched, changed, failed, error)`
 - 进度：`progress(node_id, status, updated_at)`
+- 课程（2026-12-09 新增）：`node_lessons(node_id, why, concepts_json, digest_json, task_json, template_json, recap_checks_json, deep_read_json, authored_at)`
+- 自测题：`node_questions(id, node_id, q, a, key_points, level, ordinal)`
+- 复述：`node_recap(node_id, text, checks_json, updated_at)`
+- 复习卡：`review_card(node_id, state, ease, interval_days, due_at, lapses, reps, last_grade, updated_at)`
+- 复习日志：`review_log(id, node_id, grade, state_before, interval_before, at)`
 
 ### 状态枚举（不得新增取值，不得改名）
 - `nodes.depth`：`core` | `optional`
@@ -44,6 +49,9 @@
 - `candidates.verdict`：`accepted` | `rejected` | `pending`
 - `sync_runs.kind`：`metadata` | `discovery`
 - `progress.status`：`todo` | `doing` | `done`
+- `node_questions.level`：`remember` | `understand` | `apply` | `analyze`
+- `review_card.state`：`new` | `learning` | `review` | `relearning`
+- `review_log.grade`：`0` 忘了 | `1` 难 | `2` 记得 | `3` 简单
 
 ### 层级 ID（固定五个，顺序不可变）
 1. `foundation` — PM 基本功
@@ -60,3 +68,13 @@
 - 任何资源的 `full_name`、`stars`、`pushed_at` 只能来自 GitHub API，禁止手写编造
 - 单条资源同步失败不得中断整轮同步
 - `stale` 为派生字段：`archived=1` 或 `pushed_at` 超过 365 天未更新
+- **学习法**（2026-12-09 用户拍板，选型与理由见 `docs/learning-methods.md`）：进 5 个（主动回忆＋间隔重复并成一台机器、三句话复述自评、复习队列跨节点混排、层内进度可视化、产出导向）；进一半 4 个（预先测试只留「先猜 1 题」、刻意练习只留「错题本」、Bloom 只用作题目 level 标签、双重编码本期用文字对比表顶替图）；**不做** 3 个（完整 FSRS、打卡/徽章/排行榜、20 小时速成话术与纯记忆型题库）
+- **调度算法**用 `docs/learning-methods.md` §6 的 ease 版 MVP（`ease` 初始 2.5、答对乘 `ease`、答错当天 23:59 回炉）；`review_log` 攒到约 200 条后再评估是否升级 FSRS
+- **语言**：`resources` 表不新增 `lang` 列，语言只体现在 `resources.title` 前缀 `【中文】`/`【英文】`
+- **课程内容一律中文书写**（`node_lessons`、`node_questions`、`recap_checks` 面向读者的字段里不得出现英文长句；仓库名与专有名词可保留原文）——用户看不懂英文，英文内容等于不存在
+- **节点页是老师，不是跳板**（2026-12-09 用户要求：「不能是直接给资源链接、点击跳转，而是你要先拆解、掰开揉碎，再交给我」）：
+  - 教学内容必须写在站内，**禁止出现「请参阅/详见/阅读原文」这类把学习推回外链的句子**；外链只允许出现在最后一节「深入阅读」，且必须附中文要点 + 「只看哪几节」
+  - 每个概念按「**具体场景 → 一句人话的定义 → 搞错了会怎样**」三段写，150–220 字一条；禁止从定义开始、禁止罗列特点
+  - 概念之间要有推进关系（看懂第 1 条才懂第 2 条），最后一条建议写「常见误解」
+  - 单个节点正文 1200–1800 字，15 分钟读完为度
+- 每个节点至少 1 道 `apply` 或 `analyze` 级自测题；只到「记住」层的题不算达标

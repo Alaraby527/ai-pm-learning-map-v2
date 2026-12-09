@@ -85,6 +85,14 @@
     <div id="stale-list" class="mt-3"><p class="flex items-center gap-2 py-2 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在读取…</p></div>
   </section>
 
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="due-block">
+    <div class="flex flex-wrap items-baseline gap-3">
+      <h2 class="text-base font-extrabold">今天该复习 <span class="border-2 border-ink bg-accent px-1.5 text-sm font-bold tabular-nums" id="due-count">…</span> 个</h2>
+      <span class="ml-auto text-xs text-muted">先复习，再学新的 —— 排队顺序按「多久没见过它」算</span>
+    </div>
+    <div class="mt-3" id="due-list"><p class="py-2 text-sm text-muted">正在读取复习队列…</p></div>
+  </section>
+
   <div id="map"><p class="flex items-center gap-2 py-4 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在加载地图…</p></div>
 </main>
 

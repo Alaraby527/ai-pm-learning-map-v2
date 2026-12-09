@@ -183,4 +183,40 @@
   .plan-item .t { @apply font-bold; }
   .plan-item .w { @apply mt-0.5 text-xs text-muted; }
   .plan-item .m { @apply ml-auto shrink-0 text-xs font-bold text-muted tabular-nums; }
+
+  /* ---------------- 课程（节点页七段） ---------------- */
+  .note.warn { @apply border-warn bg-warn-bg text-warn; }
+  .block { @apply mt-8; }
+  .card { @apply border-2 border-ink bg-white p-4 shadow-hard-sm; }
+  .concept { @apply mt-3 border-2 border-ink bg-white p-4 shadow-hard-sm; }
+  .concept-head { @apply flex items-baseline gap-2; }
+  .concept-num { @apply grid size-6 shrink-0 place-items-center border-2 border-ink bg-primary text-[11px] font-extrabold text-white tabular-nums; }
+  .concept-title { @apply text-base font-extrabold; }
+  .concept-body { @apply mt-2.5 text-sm leading-7 text-ink-soft; }
+  .points { @apply mt-2 divide-y-2 divide-hair border-2 border-ink bg-white; }
+  .point { @apply px-4 py-3 text-sm leading-7 text-ink-soft; }
+  .point-src { @apply mt-1.5 text-[11px] font-bold text-primary; }
+  .steps { @apply mt-2 space-y-1.5 text-sm text-ink-soft; }
+  .steps li { @apply flex gap-2; }
+  .steps li::before { content: "→"; @apply shrink-0 text-primary; }
+  .task-meta { @apply mt-3 flex flex-wrap gap-3 border-t border-hair pt-3 text-xs text-muted; }
+  .task-meta b { @apply font-extrabold text-ink; }
+  .fields { @apply mt-2 space-y-3; }
+  .field { @apply block; }
+  .field > span { @apply text-xs font-bold text-muted; }
+  .field input, .field textarea { @apply mt-1 w-full border-2 border-hair bg-white px-2.5 py-1.5 text-sm leading-6; }
+  .field input:focus, .field textarea:focus { @apply border-ink outline-none; }
+  .qa { @apply mt-3 border-2 border-ink bg-white; }
+  .qa-head { @apply flex flex-wrap items-baseline gap-2 border-b-2 border-hair bg-paper-2 px-4 py-2.5; }
+  .qa-q { @apply text-sm font-bold; }
+  .qa-body { @apply px-4 py-3; }
+  .qa-body > p { @apply mt-2 text-sm leading-7 text-ink-soft; }
+  .keys { @apply mt-2 text-[11px] text-muted; }
+  .fold { @apply cursor-pointer text-xs font-extrabold text-primary; }
+  .grades { @apply mt-3 flex flex-wrap gap-2; }
+  .recap-box { @apply mt-2 w-full border-2 border-hair bg-white px-2.5 py-2 text-sm leading-6; }
+  .recap-box:focus { @apply border-ink outline-none; }
+  .checks { @apply mt-2 space-y-1.5 text-sm text-ink-soft; }
+  .checks label { @apply flex cursor-pointer items-baseline gap-2; }
+  .due-line { @apply mt-2 text-xs text-muted tabular-nums; }
 }

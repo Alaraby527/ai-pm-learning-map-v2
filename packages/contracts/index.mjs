@@ -18,6 +18,9 @@ export const ROLES = Object.freeze(['required', 'optional']);
 export const VERDICTS = Object.freeze(['accepted', 'rejected', 'pending']);
 export const SYNC_KINDS = Object.freeze(['metadata', 'discovery']);
 export const STATUSES = Object.freeze(['todo', 'doing', 'done']);
+export const QUESTION_LEVELS = Object.freeze(['remember', 'understand', 'apply', 'analyze']);
+export const REVIEW_STATES = Object.freeze(['new', 'learning', 'review', 'relearning']);
+export const REVIEW_GRADES = Object.freeze([0, 1, 2, 3]);
 
 /** 每个视图最多覆盖到第几层。前端切换视图与后端生成计划共用这一份。 */
 export const TRACK_MAX_ORDINAL = Object.freeze({
@@ -42,6 +45,28 @@ export const VERDICT_LABELS = Object.freeze({
   accepted: '建议收录',
   pending: '待观察',
   rejected: '不建议',
+});
+
+export const QUESTION_LEVEL_LABELS = Object.freeze({
+  remember: '记忆',
+  understand: '理解',
+  apply: '应用',
+  analyze: '分析',
+});
+
+/** 复习打分。0/1 算答错，2/3 算答对（调度规则见 AGENTS.md「学习法」）。 */
+export const GRADE_LABELS = Object.freeze({
+  0: '忘了',
+  1: '很难',
+  2: '记得',
+  3: '简单',
+});
+
+export const REVIEW_STATE_LABELS = Object.freeze({
+  new: '新节点',
+  learning: '学习中',
+  review: '复习中',
+  relearning: '回炉',
 });
 
 /** 超过这个天数没有推送，且未归档，视为「可能过时」。 */
