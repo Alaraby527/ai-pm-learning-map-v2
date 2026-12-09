@@ -65,6 +65,29 @@ function renderStaleReview(node, resources) {
     </div>`;
 }
 
+const REPO_RE = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/;
+
+/**
+ * 课程正文里出现「出处：owner/repo（第 3 章）」时，把它变成真链接。
+ * 课是老师讲的，出处只是让你能核对；但能点开是底线 ——
+ * 用户原话：「不要做成资源整合站，但原链接还是要有的」。
+ */
+function repoLink(text, urlOf) {
+  const m = String(text).match(REPO_RE);
+  if (!m) return esc(text);
+  const repo = m[1];
+  const url = urlOf.get(repo);
+  const rest = String(text).slice(repo.length);
+  if (!url) return esc(text);
+  return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(repo)}</a>${esc(rest)}`;
+}
+
+function titleLink(name, urlOf) {
+  const url = urlOf.get(name) ?? urlOf.get(String(name).match(REPO_RE)?.[1] ?? '');
+  if (!url) return esc(name);
+  return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`;
+}
+
 /** ② 核心概念：编号 + 标题 + 正文（场景 → 人话定义 → 反例）。 */
 function renderConcepts(concepts) {
   return concepts
@@ -81,11 +104,11 @@ function renderConcepts(concepts) {
 }
 
 /** ③ 精选要点与出处：要点是我写的中文，出处只用来让你能核对，不是让你去读。 */
-function renderPoints(digest) {
+function renderPoints(digest, urlOf) {
   return `<div class="points">${digest
     .map(
       (d) => `<div class="point">${esc(d.point)}
-        <div class="point-src">出处：${esc(d.source)}</div>
+        <div class="point-src">出处：${repoLink(d.source, urlOf)}</div>
       </div>`
     )
     .join('')}</div>`;
@@ -186,12 +209,12 @@ function renderReview(review) {
 }
 
 /** 深入阅读：全站唯一允许放外链的地方，且必须写清看哪几节。 */
-function renderDeepRead(deepRead) {
+function renderDeepRead(deepRead, urlOf) {
   if (!deepRead?.length) return '';
   const langLabel = (l) => (l === 'zh' ? '【中文】' : l === 'en' ? '【英文】' : `【${l}】`);
   return `<ul class="req">${deepRead
     .map(
-      (d) => `<li><span>${esc(langLabel(d.lang))}<b>${esc(d.resource)}</b></span><span class="who">${esc(d.what)}</span></li>`
+      (d) => `<li><span>${esc(langLabel(d.lang))}<b>${titleLink(d.resource, urlOf)}</b></span><span class="who">${esc(d.what)}</span></li>`
     )
     .join('')}</ul>
     <p class="table-note">想核对我的说法时再看这些 —— 正文里的东西已经讲完了，不点开也不影响学完这一节点。</p>`;
@@ -209,6 +232,7 @@ async function main() {
     return;
   }
   const { node, layer, prereqs, unlocks, resources, lesson, recap, review } = await res.json();
+  const urlOf = new Map(resources.map((r) => [r.full_name, r.url]));
 
   // 前置/解锁列表拿到的只有节点 id。直接显示 id（比如 a-agent）对人不友好，
   // 所以再取一次地图把 id 换成标题；取不到就退回显示 id，不阻塞主内容。
@@ -240,13 +264,13 @@ async function main() {
         ),
         section('为什么学这个', `<div class="card"><p class="concept-body">${esc(lesson.why)}</p></div>`),
         section('核心概念', renderConcepts(lesson.concepts)),
-        section('精选要点与出处', renderPoints(lesson.digest)),
+        section('精选要点与出处', renderPoints(lesson.digest, urlOf)),
         section('动手任务', renderTask(lesson.task)),
         section('产出物模板', renderTemplate(node.id, lesson.template)),
         section('自测题', renderQuestions(lesson.questions)),
         section('三句话复述', renderRecap(lesson, recap)),
         section('这次复习', renderReview(review)),
-        section('深入阅读', renderDeepRead(lesson.deepRead)),
+        section('深入阅读', renderDeepRead(lesson.deepRead, urlOf)),
       ].join('')
     : section(
         '这一节点还没写课',
