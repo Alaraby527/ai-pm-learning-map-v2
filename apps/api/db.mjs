@@ -9,7 +9,7 @@ import { LAYERS } from './seed/layers.mjs';
 import { NODES, DEPS } from './seed/nodes.mjs';
 import { RESOURCES, NODE_RESOURCES, VERIFIED_AT } from './seed/resources.mjs';
 import { loadLessons } from './seed/lessons.mjs';
-import { isStale, viewRange, VIEW_DEFAULT } from '../../packages/contracts/index.mjs';
+import { isStale, viewRange, VIEW_DEFAULT, wikiSectionLabel, wikiDirLabel } from '../../packages/contracts/index.mjs';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS layers (
@@ -1039,6 +1039,63 @@ export function listAllWikiDocs(db, { section = '', limit = 400 } = {}) {
     ? 'SELECT path, section, title, chars FROM wiki_docs WHERE section = ? ORDER BY section, title LIMIT ?'
     : 'SELECT path, section, title, chars FROM wiki_docs ORDER BY section, title LIMIT ?';
   return section ? db.prepare(sql).all(section, limit) : db.prepare(sql).all(limit);
+}
+
+/**
+ * 知识库导航树：分区 → 子目录 → 篇目。
+ *
+ * 为什么在服务端算，而不是让前端拿列表自己拼：树是「有没有漏篇」的唯一裁判。
+ * 前端按分页列表拼一棵，某篇被 limit 截掉时页面看着完全正常，没人查得出。
+ * 这里直接走全表，总数与每层的和必须自洽（`validateWikiTreePayload` 盯这条）。
+ *
+ * `dir` 现算不落列：目录本来就写在 path 里（path = 分区/目录/文件名），
+ * 再冗余存一列就有两个来源，改了 path 不改 dir 早晚分叉。
+ *
+ * 排序用中文比较器（拼音序）。SQLite 的默认排序按码点，中文看起来是乱的。
+ */
+export function wikiTree(db) {
+  ensureWiki(db);
+  const rows = db.prepare('SELECT path, section, title, chars FROM wiki_docs').all();
+  const collator = new Intl.Collator('zh');
+
+  const sections = new Map();
+  for (const r of rows) {
+    // 兼容上游偶尔带 docs/ 前缀的写法
+    const parts = String(r.path).replace(/^docs\//, '').split('/');
+    const dir = parts.slice(1, -1).join('/');
+
+    let sec = sections.get(r.section);
+    if (!sec) {
+      sec = { section: r.section, label: wikiSectionLabel(r.section), count: 0, chars: 0, dirs: new Map() };
+      sections.set(r.section, sec);
+    }
+    let d = sec.dirs.get(dir);
+    if (!d) {
+      d = { dir, label: wikiDirLabel(dir), count: 0, chars: 0, docs: [] };
+      sec.dirs.set(dir, d);
+    }
+
+    d.docs.push({ path: r.path, title: r.title, chars: r.chars });
+    d.count += 1;
+    d.chars += r.chars;
+    sec.count += 1;
+    sec.chars += r.chars;
+  }
+
+  return {
+    total: rows.length,
+    sections: [...sections.values()]
+      .sort((a, b) => collator.compare(a.section, b.section))
+      .map((s) => ({
+        section: s.section,
+        label: s.label,
+        count: s.count,
+        chars: s.chars,
+        dirs: [...s.dirs.values()]
+          .sort((a, b) => collator.compare(a.dir, b.dir))
+          .map((d) => ({ ...d, docs: d.docs.sort((a, b) => collator.compare(a.title, b.title)) })),
+      })),
+  };
 }
 
 /**

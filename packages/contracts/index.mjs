@@ -100,6 +100,56 @@ export const QUIZ_EXPLAIN_MAX = 150;
 
 export const QUIZ_KIND_LABELS = Object.freeze({ single: '单选', judge: '判断' });
 
+/**
+ * 知识库原文的目录名。
+ *
+ * 上游的目录是英文 slug（04-interview/basics、ai-product-operations），直接显示等于没写。
+ * 这里是唯一的翻译处 —— 页面不许自己再抄一份，否则同一个目录会在两处叫两个名字。
+ * 只登记「叫什么」，不管层级与颜色。
+ */
+export const WIKI_SECTION_LABELS = Object.freeze({
+  '00-roadmap': '学习路线',
+  '01-ai-basics': 'AI 基础',
+  '02-pm-skills': '产品基本功',
+  '03-case-studies': '案例拆解',
+  '04-interview': '面试题库',
+  '05-resources': '资源与工具',
+});
+
+/** 子目录名。空串 = 直接躺在分区根下的散篇（上游本来就这么放的，不是漏了目录）。 */
+export const WIKI_DIR_LABELS = Object.freeze({
+  '': '散篇',
+  llm: '大模型',
+  'machine-learning': '机器学习',
+  'prompt-engineering': '提示词工程',
+  'ai-product-operations': 'AI 产品运营',
+  'cost-and-tech': '成本与技术',
+  'data-annotation': '数据标注',
+  'model-evaluation': '模型评测',
+  practice: '实战练习',
+  'prd-and-design': '需求与设计',
+  'vibe-coding': 'Vibe Coding',
+  aigc: 'AIGC',
+  'chatbot-assistant': '对话助手',
+  'search-and-rec': '搜索与推荐',
+  vertical: '垂直行业',
+  basics: '基础题',
+  behavioral: '行为面',
+  'case-analysis': '案例题',
+  experiences: '真实面经',
+  preparation: '面试准备',
+  'product-design': '产品设计题',
+});
+
+/** 查不到就原样显示 slug —— 宁可显示英文，也不能把一篇原文从导航里藏起来。 */
+export function wikiSectionLabel(id) {
+  return WIKI_SECTION_LABELS[id] ?? String(id ?? '');
+}
+
+export function wikiDirLabel(id) {
+  return WIKI_DIR_LABELS[id] ?? String(id ?? '');
+}
+
 export const STATUS_LABELS = Object.freeze({
   todo: '未开始',
   doing: '进行中',
@@ -273,5 +323,53 @@ export function validateWeeksPayload(payload) {
   if (seen.size !== payload.nodeCount) {
     errors.push(`排进周表的节点数 ${seen.size} 与 nodeCount ${payload.nodeCount} 不符`);
   }
+  return errors;
+}
+
+/**
+ * 给知识库导航树做结构校验。
+ *
+ * 重点不是「字段在不在」，而是**数目自洽**：一篇原文只能出现一次，各层的和必须等于总数。
+ * 目录树最怕的不是报错，是某篇悄悄不在树里 —— 页面照常渲染，只有数数才发现少了。
+ */
+export function validateWikiTreePayload(payload) {
+  const errors = [];
+  if (!payload || typeof payload !== 'object') return ['树不是对象'];
+  if (!Array.isArray(payload.sections)) return ['sections 必须是数组'];
+  if (!Number.isInteger(payload.total)) errors.push('total 必须是整数');
+
+  const seen = new Set();
+  let counted = 0;
+
+  payload.sections.forEach((s, i) => {
+    if (typeof s?.section !== 'string' || !s.section) errors.push(`sections[${i}].section 缺失`);
+    if (typeof s?.label !== 'string' || !s.label) errors.push(`分区 ${s?.section} 没有中文名`);
+    if (!Array.isArray(s?.dirs) || !s.dirs.length) errors.push(`分区 ${s?.section} 的 dirs 必须是非空数组`);
+
+    let inSection = 0;
+    (s?.dirs ?? []).forEach((d, j) => {
+      const where = `${s?.section}/${d?.dir}`;
+      if (typeof d?.dir !== 'string') errors.push(`分区 ${s?.section} 的 dirs[${j}].dir 必须是字符串`);
+      if (typeof d?.label !== 'string' || !d.label) errors.push(`目录 ${where} 没有中文名`);
+      if (!Array.isArray(d?.docs) || !d.docs.length) errors.push(`目录 ${where} 的 docs 必须是非空数组`);
+
+      (d?.docs ?? []).forEach((doc, k) => {
+        if (typeof doc?.path !== 'string' || !doc.path) errors.push(`目录 ${where} 的 docs[${k}].path 缺失`);
+        if (typeof doc?.title !== 'string' || !doc.title) errors.push(`原文 ${doc?.path} 没有标题`);
+        if (seen.has(doc?.path)) errors.push(`原文 ${doc.path} 在树里出现了两次`);
+        seen.add(doc?.path);
+        inSection += 1;
+      });
+
+      if (d?.count !== d?.docs?.length) {
+        errors.push(`目录 ${where} 的 count ${d?.count} 与条数 ${d?.docs?.length} 不符`);
+      }
+    });
+
+    if (s?.count !== inSection) errors.push(`分区 ${s?.section} 的 count ${s?.count} 与目录之和 ${inSection} 不符`);
+    counted += inSection;
+  });
+
+  if (payload.total !== counted) errors.push(`total ${payload.total} 与树里的条数 ${counted} 不符`);
   return errors;
 }

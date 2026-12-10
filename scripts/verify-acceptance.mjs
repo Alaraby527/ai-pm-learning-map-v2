@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, getUpstreamCheck } from '../apps/api/db.mjs';
 import { loadLessons } from '../apps/api/seed/lessons.mjs';
 import { NODES } from '../apps/api/seed/nodes.mjs';
-import { validateWeeksPayload, VIEWS, VIEW_SCOPE, viewRange } from '../packages/contracts/index.mjs';
+import { validateWeeksPayload, validateWikiTreePayload, VIEWS, VIEW_SCOPE, viewRange, WIKI_DIR_LABELS, WIKI_SECTION_LABELS } from '../packages/contracts/index.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:4317';
 const DB_PATH = fileURLToPath(new URL('../data/app.db', import.meta.url));
@@ -56,20 +56,50 @@ function check(layer, name, ok, detail = '') {
  * 每一层都包起来跑。实测出现过一次整脚本抛异常退出、连报告都没打出来的情况（未能复现）。
  * 那种失败最没用：读者既看不到已经过了哪些，也不知道死在哪一层。
  * 包成 FAIL 之后，报告照打，且能把栈顶那行摊在明面上。
+ *
+ * 只打 `err.message` 是不够的：`fetch failed` 这种消息本身不含任何线索，真正的原因在
+ * `err.cause` 里（ECONNRESET / ENOTFOUND / 超时…）。所以这里把 cause 链一并摊开 ——
+ * 一条「fetch failed」的 FAIL 等于没报，光看它根本不知道该修哪。
  */
 async function layer(name, fn) {
   try {
     await fn();
   } catch (err) {
     const at = String(err.stack ?? '').split('\n')[1]?.trim() ?? '';
-    check(name, `这一层整体抛出异常，未跑完`, false, `${err.message}${at ? ` @ ${at}` : ''}`);
+    const chain = [];
+    for (let e = err; e; e = e.cause) {
+      chain.push(e.code ?? e.message ?? String(e));
+    }
+    const detail = `${err.message}${at ? ` @ ${at}` : ''}${chain.length > 1 ? ` ｜ cause 链：${chain.join(' ← ')}` : ''}`;
+    check(name, `这一层整体抛出异常，未跑完`, false, detail);
   }
 }
 
+/**
+ * GET 一次；只对「连接层面」的失败重试一次。
+ *
+ * 为什么要重试：这个脚本要跑几分钟，中途还会起无头浏览器（一跑好几秒什么都不发）。
+ * 服务端 Node 的 `keepAliveTimeout` 默认 5 秒，空闲超过它就被服务端单方面关掉；
+ * undici 不知道，下一次请求照样去复用那条已经死掉的 socket，于是抛 `fetch failed`
+ * （ECONNRESET），整层被 `layer()` 兜住报「这一层整体抛出异常」—— 实测两次里挂一次。
+ * 这种失败最坏：它和真的回归长得一模一样；闸门一旦 flaky，红绿就不再是信号。
+ *
+ * 只对 GET 重试（幂等）。`POST /api/wiki/pull` 那种会改数据的绝不重试。
+ */
 const get = async (path) => {
-  const res = await fetch(BASE + path);
-  const ct = res.headers.get('content-type') ?? '';
-  return { status: res.status, body: ct.includes('json') ? await res.json() : await res.text() };
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(BASE + path);
+      const ct = res.headers.get('content-type') ?? '';
+      return { status: res.status, body: ct.includes('json') ? await res.json() : await res.text() };
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 150));
+    }
+  }
+  const why = lastErr?.cause?.code ?? lastErr?.cause?.message ?? '未知';
+  throw new Error(`${path} 连续两次拿不到响应：${lastErr?.message}（底层原因：${why}）`);
 };
 
 // ── 第 1 层：测试 ──────────────────────────────────────────────
@@ -474,6 +504,7 @@ await layer('provenance', layerProvenance);
 await layer('views', layerViews);
 await layer('quiz', layerQuiz);
 await layer('wiki', layerWiki);
+await layer('nav', layerWikiNav);
 await layer('fresh', layerFreshness);
 await layer('page', layerPage);
 process.exit(report() ? 0 : 1);
@@ -788,4 +819,82 @@ async function layerWiki() {
   } else {
     check('wiki', '在页面上搜索「幻觉」有结果', (searchDom.match(/wiki\.html\?path=/g) ?? []).length >= 2, `${(searchDom.match(/wiki\.html\?path=/g) ?? []).length} 条`);
   }
+}
+
+/**
+ * 知识库左栏导航一组（2026-12-10 用户要求：「没有飞书文档那种导航栏，非常非常不方便」）。
+ * 要点不是「接口 200」，而是三件事：
+ *  1. **目录名必须是中文** —— 页面上冒出 `ai-product-operations` 这种 slug，等于没做导航。
+ *     上游新同步一个子目录进来、翻译表没跟上，这里就会红。
+ *  2. **树是现算的，不许与库脱钩** —— 同一篇不许出现两次，total 必须等于展平条数，
+ *     分区与目录的计数必须自洽。树算错了只会「少几篇」而不报错，这种缺口最难发现。
+ *  3. **不许整页刷新** —— 每翻一篇左栏滚动位置归零的话，215 篇等于每次重找一遍，比没有导航还烦。
+ *     这条静态文件里验不动，由 scripts/smoke-wiki-nav.mjs 在真浏览器里验；这里只锁静态事实。
+ */
+async function layerWikiNav() {
+  const db = openDb(DB_PATH);
+  const docs = db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c;
+  const sections = db.prepare('SELECT DISTINCT section FROM wiki_docs').all().map((r) => r.section);
+
+  // 树的两条腿都要验：一条从源码现算（不受服务端进程新旧影响），一条走 HTTP。
+  // 只走 HTTP 的话，服务端还跑着旧代码时，闸门会拿着**旧行为**说「全绿」——
+  // 我在这上面栽过一次：改完 db.mjs 没重启，验收照着旧进程判分。
+  const { wikiTree } = await import('../apps/api/db.mjs');
+  const tree = wikiTree(openDb(DB_PATH));
+  const dirs = (tree.sections ?? []).flatMap((s) => s.dirs ?? []);
+  const flat = dirs.flatMap((d) => d.docs ?? []);
+  const paths = flat.map((d) => d.path);
+
+  const tr = await get('/api/wiki/tree');
+  const remotePaths = (tr.body?.sections ?? []).flatMap((s) => (s.dirs ?? []).flatMap((d) => (d.docs ?? []).map((x) => x.path)));
+  check('nav', 'GET /api/wiki/tree 给 200，且 total == 库里篇数', tr.status === 200 && tr.body.total === docs, `status=${tr.status} total=${tr.body?.total} docs=${docs}`);
+  check(
+    'nav',
+    '端点返回的目录树与源码算出的逐条一致',
+    tr.status === 200 && JSON.stringify(remotePaths) === JSON.stringify(paths),
+    JSON.stringify(remotePaths) === JSON.stringify(paths) ? `${remotePaths.length} 条一致` : '对不上 —— 服务端可能还在跑旧代码，重启后再验'
+  );
+  check('nav', '分区数与库里 DISTINCT section 一致（一篇都不许漏出去）', (tree.sections ?? []).length === sections.length, `树 ${(tree.sections ?? []).length} 个 / 库 ${sections.length} 个`);
+  check('nav', '展平条数 == total', flat.length === tree.total, `${flat.length} vs ${tree.total}`);
+  check('nav', '同一篇原文只出现一次', new Set(paths).size === paths.length, `${paths.length} 条 / 去重 ${new Set(paths).size} 条`);
+
+  // 目录名必须翻译过。两种破法都要抓：表里压根没登记这个子目录，或者登记了但值就是 slug 本身
+  // （`'ai-product-operations': 'ai-product-operations'`）—— 后者「有名字」，却等于没翻译。
+  const slugs = new Set();
+  for (const r of db.prepare('SELECT DISTINCT path FROM wiki_docs').all()) {
+    slugs.add(String(r.path).replace(/^docs\//, '').split('/').slice(1, -1).join('/'));
+  }
+  const isSlug = (slug, labels) => !(slug in labels) || (slug !== '' && labels[slug] === slug);
+  const noDirName = [...slugs].filter((s) => isSlug(s, WIKI_DIR_LABELS));
+  check('nav', '库里每个子目录都有中文名（新目录同步进来必须补翻译）', noDirName.length === 0, noDirName.length ? `没翻译：${noDirName.slice(0, 4).join('、')}` : `${slugs.size} 个目录全部有中文名`);
+  const noSecName = sections.filter((s) => isSlug(s, WIKI_SECTION_LABELS));
+  check('nav', '每个分区都有中文名', noSecName.length === 0, noSecName.length ? `没翻译：${noSecName.join('、')}` : `${sections.length} 个分区全部有中文名`);
+
+  const bad = validateWikiTreePayload(tree);
+  check('nav', '树通过契约校验（计数自洽 / 无重篇 / 每层有名字）', bad.length === 0, bad.length ? bad.slice(0, 3).join('；') : `${(tree.sections ?? []).length} 个分区全部自洽`);
+  const sumSec = (tree.sections ?? []).reduce((n, s) => n + (s.count ?? 0), 0);
+  const sumDir = (tree.sections ?? []).reduce((n, s) => n + (s.dirs ?? []).reduce((m, d) => m + (d.count ?? 0), 0), 0);
+  check('nav', '分区计数之和 == 目录计数之和 == total', sumSec === tree.total && sumDir === tree.total, `分区 ${sumSec} / 目录 ${sumDir} / total ${tree.total}`);
+  const lenMismatch = dirs.filter((d) => d.docs.length !== d.count).length;
+  check('nav', '目录里的 docs 长度 == 该目录 count', lenMismatch === 0, `${lenMismatch} 个目录对不上`);
+
+  // 上限放到 500：以前卡 200，全库 215 篇会静默少 15 篇（少了不报错，页面看着还挺正常）
+  const big = await get('/api/wiki?limit=9999');
+  check('nav', '列表上限放到 500（215 篇不再被截断）', big.body.count === docs && big.body.total === docs, `count=${big.body.count} total=${big.body.total} docs=${docs}`);
+
+  const html = (await get('/wiki.html')).body;
+  const js = (await get('/wiki.js')).body;
+  const navIds = ['wiki-nav', 'wiki-nav-tree', 'wiki-nav-toggle', 'wiki-nav-total'];
+  const missingIds = navIds.filter((id) => !html.includes(`id="${id}"`));
+  check('nav', '页面有左栏目录、窄屏抽屉入口与总量', missingIds.length === 0, missingIds.length ? `wiki.html 缺 ${missingIds.join('、')}` : `${navIds.length} 个锚点齐全`);
+  const usesContracts = js.includes("from '/contracts.js'");
+  const hardcodedName = js.includes('ai-product-operations');
+  check(
+    'nav',
+    '目录名只从 /contracts.js 取，页面不另抄一份',
+    usesContracts && !hardcodedName,
+    [usesContracts ? '走契约' : '没引 /contracts.js', hardcodedName ? 'wiki.js 里又写死了一份目录名' : ''].filter(Boolean).join('；')
+  );
+  const hardJump = /location\.(href|reload)\s*=/.test(js);
+  check('nav', '站内跳转不用整页刷新', !hardJump && js.includes('pushState'), hardJump ? 'wiki.js 里有整页跳转' : `pushState 已接上`);
 }

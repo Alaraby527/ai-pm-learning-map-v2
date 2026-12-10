@@ -139,3 +139,50 @@ test('validatePlanPayload 抓到天数编号错位', () => {
   const plan = { capacity: 90, days: [{ day: 2, totalMinutes: 10, nodes: [{ id: 'a', prereqs: [] }] }] };
   assert.ok(validatePlanPayload(plan).some((e) => e.includes('天数编号')));
 });
+
+// ---------------------------------------------------------------------------
+// 知识库目录名（2026-12-10 加左栏导航时补）
+// ---------------------------------------------------------------------------
+test('知识库目录名：六个分区都有中文名，且没有重名', async () => {
+  const { WIKI_SECTION_LABELS } = await import('../packages/contracts/index.mjs');
+  assert.deepEqual(Object.keys(WIKI_SECTION_LABELS), [
+    '00-roadmap', '01-ai-basics', '02-pm-skills', '03-case-studies', '04-interview', '05-resources',
+  ]);
+  const labels = Object.values(WIKI_SECTION_LABELS);
+  const hasChinese = new RegExp('[\\u4e00-\\u9fa5]');
+  assert.ok(labels.every((v) => hasChinese.test(v)), '每个分区都得有个说得出口的中文名');
+  assert.equal(new Set(labels).size, labels.length, '两个分区不能叫同一个名字');
+});
+
+test('知识库目录名：翻译的是 slug，不是把 slug 抄一遍', async () => {
+  const { WIKI_DIR_LABELS, wikiDirLabel, wikiSectionLabel } = await import('../packages/contracts/index.mjs');
+  // 连字符是这个仓库 slug 的特征。名字里带连字符 = 没翻，或者把 slug 原样填了进来。
+  const withHyphen = Object.entries(WIKI_DIR_LABELS).filter(([, v]) => v.includes('-'));
+  assert.deepEqual(withHyphen, [], `这些目录名还是 slug：${withHyphen.map(([k]) => k).join(', ')}`);
+  assert.equal(WIKI_DIR_LABELS[''], '散篇', '分区根下的散篇得有个名字，不能显示成空白');
+  // AIGC、Vibe Coding 这类真实名字带空格没问题，只要不是 slug 形状
+  for (const v of Object.values(WIKI_DIR_LABELS)) assert.ok(v.trim().length > 0);
+  // 译不出来时退回 slug —— 宁可显示英文，也不能让一篇原文从导航里消失
+  assert.equal(wikiDirLabel('brand-new-dir'), 'brand-new-dir');
+  assert.equal(wikiSectionLabel('99-unknown'), '99-unknown');
+  assert.equal(wikiSectionLabel('04-interview'), '面试题库');
+});
+
+test('知识库导航：页面不许再抄一份目录名，id 必须和契约对得上', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const root = new URL('../', import.meta.url);
+  const js = await readFile(new URL('apps/web/wiki.js', root), 'utf8');
+  const html = await readFile(new URL('apps/web/wiki.html', root), 'utf8');
+
+  // 唯一翻译处。wiki.js 里再出现一份目录名，同一个目录早晚会在两处叫两个名字。
+  for (const slug of ['04-interview', 'ai-product-operations', 'product-design']) {
+    assert.ok(!js.includes(slug), `wiki.js 里又写死了目录名 ${slug}，应当从 /contracts.js 取`);
+  }
+  assert.ok(js.includes("from '/contracts.js'"), 'wiki.js 要从 /contracts.js 取目录名');
+  for (const id of ['wiki-nav', 'wiki-nav-tree', 'wiki-nav-filter', 'wiki-nav-hint', 'wiki-nav-total']) {
+    assert.ok(html.includes(`id="${id}"`), `wiki.html 里缺 id="${id}"，wiki.js 会找不到它`);
+    assert.ok(js.includes(`#${id}`), `wiki.js 没用到 #${id}`);
+  }
+  // 左栏不能只活在宽屏上：窄屏要留一个能拉开它的入口
+  assert.ok(html.includes('id="wiki-nav-toggle"'), '窄屏要有「目录」按钮');
+});

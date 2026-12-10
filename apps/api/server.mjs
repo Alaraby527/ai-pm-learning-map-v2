@@ -11,7 +11,7 @@ import {
   confirmCandidate, rejectCandidate, setProgress, getProgress,
   listSyncRuns, lastSyncRun, initDb,
   getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr,
-  searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows,
+  searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows, wikiTree,
   getUpstreamCheck,
   recordQuizAttempt, listWrongQuiz,
 } from './db.mjs';
@@ -316,7 +316,9 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       const q = (searchParams.get('q') ?? '').trim();
       const section = searchParams.get('section') ?? '';
       const raw = Number(searchParams.get('limit') ?? 60);
-      const limit = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 200) : 60;
+      // 上限 500：全库已经 215 篇，卡在 200 会让「全部」列表静默少 15 篇 ——
+      // 少了不报错，只是页面看着正常而内容不全，这种缺口最难发现。
+      const limit = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 500) : 60;
       const items = q ? searchWikiDocs(db, { q, section, limit }) : listAllWikiDocs(db, { section, limit });
       return json(res, 200, {
         // count 是「这次真正返回给你的条数」—— 以前它恒等于全库总数，搜索 47 条却报 197，前端没法用
@@ -327,6 +329,12 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         section,
         items,
       });
+    }
+
+    // 导航树：分区 → 子目录 → 篇目。一条只带 path/title/chars，215 条也就几十 KB，一次给全。
+    // 树必须「全」才有意义 —— 分页的目录树等于没有目录树，用户永远不知道自己在第几页。
+    if (pathname === '/api/wiki/tree' && req.method === 'GET') {
+      return json(res, 200, wikiTree(db));
     }
 
     // 单篇原文：站内直接读。path 就是主键，不带 path 直接 400，不给全库。

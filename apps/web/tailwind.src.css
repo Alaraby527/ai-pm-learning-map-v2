@@ -345,4 +345,75 @@
   .wiki-note { @apply text-[11px] text-muted; }
   .wiki-license { @apply text-xs text-[#c9d0e3]; }
   .err-box { @apply border-2 border-danger bg-white px-4 py-5 text-sm text-ink-soft; }
+
+  /* ---------------- 知识库左栏目录（2026-12-10） ----------------
+   * 用户原话：「没有飞书文档那种导航栏，非常非常不方便」。
+   * 三层：分区 → 子目录 → 篇目，折叠全部交给原生 <details>，一行 JS 都不用写。
+   * 宽屏常驻左栏并自己滚动；窄屏收成抽屉，由「目录」按钮拉开。
+   */
+  .wiki-nav { @apply border-2 border-ink bg-white shadow-hard-sm; }
+  .wiki-nav-head { @apply flex items-baseline justify-between gap-2 border-b-2 border-ink bg-paper-2 px-3 py-2.5; }
+  .wiki-nav-title { @apply text-xs font-extrabold tracking-[0.06em] text-ink; }
+  .wiki-nav-total { @apply text-xs font-extrabold text-primary tabular-nums; }
+  .wiki-nav-body { @apply px-3 py-3; }
+  .wiki-nav-filter { @apply w-full border-2 border-hair bg-white px-2.5 py-1.5 text-xs; }
+  .wiki-nav-filter:focus { @apply border-ink outline-none; }
+  .wiki-nav-hint { @apply mt-2 text-[11px] leading-snug text-muted; }
+  .wiki-nav-hint b { @apply font-extrabold text-ink tabular-nums; }
+  .wiki-nav-tree { @apply mt-2; }
+  .wiki-nav-toggle { @apply border-2 border-ink bg-white px-3 py-1.5 text-xs font-bold whitespace-nowrap shadow-hard-sm transition; }
+  .wiki-nav-toggle:hover { @apply translate-x-0.5 translate-y-0.5 shadow-none; }
+
+  /* 折叠头：先关掉浏览器自带的三角标记，再换成自己的小箭头（这样才跟得上主题色） */
+  .nv-sec-head, .nv-dir-head {
+    @apply flex w-full cursor-pointer items-center gap-1.5 py-1.5 text-left text-xs font-extrabold text-ink;
+    list-style: none;
+  }
+  .nv-sec-head::-webkit-details-marker, .nv-dir-head::-webkit-details-marker { display: none; }
+  .nv-sec-head { @apply border-t border-hair; }
+  .nv-sec:first-child > .nv-sec-head { @apply border-t-0; }
+  .nv-sec-head:hover, .nv-dir-head:hover { @apply text-primary; }
+  .nv-caret { @apply shrink-0 text-[9px] text-muted transition-transform; }
+  .nv-sec[open] > .nv-sec-head > .nv-caret,
+  .nv-dir[open] > .nv-dir-head > .nv-caret { transform: rotate(90deg); }
+  .nv-n { @apply ml-auto shrink-0 text-[10px] font-bold text-muted tabular-nums; }
+  .nv-dir-head { @apply pl-3 font-bold text-ink-soft; }
+  .nv-docs { @apply pb-1; }
+  .nv-doc { @apply block truncate border-l-2 border-hair py-1 pr-2 pl-4 text-xs leading-snug text-ink-soft; }
+  .nv-doc:hover { @apply border-primary bg-paper-2 text-ink; }
+  .nv-doc[aria-current="page"] { @apply border-primary bg-primary font-extrabold text-white; }
+  .nv-empty { @apply py-2 text-[11px] text-muted; }
+
+  /* 宽屏：左栏跟着页面往下走，超出高度就在自己的框里滚 */
+  @media (min-width: 1024px) {
+    .wiki-nav { position: sticky; top: 5.25rem; align-self: start; max-height: calc(100vh - 7rem); overflow-y: auto; }
+    .wiki-nav-toggle { display: none; }
+  }
+  /* 窄屏：不占版面，点「目录」才从左边拉出来（顶到表头之下，别把导航盖住） */
+  @media (max-width: 1023.98px) {
+    .wiki-nav { display: none; }
+    .wiki-nav[data-open="true"] {
+      display: block;
+      position: fixed;
+      top: 4.25rem;
+      bottom: 0;
+      left: 0;
+      z-index: 60;
+      width: min(20rem, 88vw);
+      overflow-y: auto;
+      border-top: 0;
+      border-bottom: 0;
+      border-left: 0;
+    }
+  }
+
+  /* 正文底部的上一篇 / 下一篇：顺序与左栏目录一致 */
+  .wiki-pager { @apply mt-8 grid gap-3 border-t-2 border-hair pt-4 sm:grid-cols-2; }
+  .wiki-pager a { @apply block border-2 border-hair bg-white px-3 py-2.5 transition; }
+  .wiki-pager a:hover { @apply -translate-x-0.5 -translate-y-0.5 border-ink shadow-hard-sm; }
+  .wiki-pager .k { @apply block text-[11px] font-bold text-muted; }
+  .wiki-pager .t { @apply mt-0.5 block text-sm font-extrabold text-ink; }
+  .wiki-pager .next { @apply sm:text-right; }
+  .wiki-pager .off { @apply hidden sm:block; }
+  .wiki-pos { @apply text-[11px] text-muted tabular-nums; }
 }
