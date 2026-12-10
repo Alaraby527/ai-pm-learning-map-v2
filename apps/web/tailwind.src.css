@@ -416,4 +416,50 @@
   .wiki-pager .next { @apply sm:text-right; }
   .wiki-pager .off { @apply hidden sm:block; }
   .wiki-pos { @apply text-[11px] text-muted tabular-nums; }
+
+  /* ---------------- 本文大纲（2026-12-10） ----------------
+   * 用户原话：「我点进去的细分部分还没没有，比如：豆包案例拆解:3 亿月活之后如何收费，
+   * 这种颗粒度的也可以做一个侧边的导航」。所以导航分两层：左栏是「库的目录」（215 篇之间），
+   * 右栏是「这一篇的目录」（一篇之内的标题之间）。
+   *
+   * 栏位在这里定，不用 Tailwind 的 grid-cols 任意值 —— 因为「有没有第三栏」要由 JS 按
+   * 「这篇有没有标题」在运行时决定，任意值类没法条件切换。
+   */
+  @media (min-width: 1024px) {
+    /* 没有大纲：两栏，正文吃满剩下的宽度（和没有这个功能时一模一样） */
+    .wiki-main { grid-template-columns: 17rem minmax(0, 1fr); }
+    /* 有大纲：左栏收窄到 15rem，再挤出 12rem 给大纲，正文仍有 500px+ 可读宽度 */
+    .wiki-main.has-toc { grid-template-columns: 15rem minmax(0, 1fr) 12rem; }
+  }
+
+  .wiki-toc { @apply border-2 border-ink bg-white shadow-hard-sm; }
+  .wiki-toc-head { @apply flex items-baseline justify-between gap-2 border-b-2 border-ink bg-paper-2 px-3 py-2.5; }
+  .wiki-toc-title { @apply text-xs font-extrabold tracking-[0.06em] text-ink; }
+  .wiki-toc-n { @apply text-xs font-extrabold text-primary tabular-nums; }
+  .wiki-toc-body { @apply px-2 py-2; }
+
+  .toc-link {
+    @apply block border-l-2 border-hair py-1 pr-1.5 pl-2.5 text-xs leading-snug text-ink-soft transition;
+    /* 长标题不换行会把整栏撑歪，这里按两行截断 */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .toc-link:hover { @apply border-primary bg-paper-2 text-ink; }
+  /* 当前正在读的小节：整栏最容易扫到的那个点 */
+  .toc-link[aria-current="true"] { @apply border-primary bg-primary font-extrabold text-white; }
+  /* 层级越深缩进越多。级别是「相对这篇最浅的标题」算的，不是绝对 h2/h3/h4。 */
+  .toc-lv-1 { @apply pl-5 text-[11px]; }
+  .toc-lv-2 { @apply pl-7 text-[11px] text-muted; }
+  /* 标题本身占了顶部表头的高度，锚点跳过去要留出这段，否则标题被表头压住 */
+  .md-body :is(h2, h3, h4, h5, h6) { scroll-margin-top: 5.5rem; }
+
+  @media (min-width: 1024px) {
+    .wiki-toc { position: sticky; top: 5.25rem; align-self: start; max-height: calc(100vh - 7rem); overflow-y: auto; }
+  }
+  /* 窄屏不出大纲：一栏都挤不下，标题就在正文里，滚动即见 */
+  @media (max-width: 1023.98px) {
+    .wiki-toc { display: none; }
+  }
 }

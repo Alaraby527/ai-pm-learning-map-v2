@@ -386,6 +386,92 @@ function hardenBody(root) {
   }
 }
 
+/* ------------------------------- 本文大纲 -------------------------------
+ * 左栏是「库的目录」（215 篇之间怎么走），右栏是「这一篇的目录」（一篇之内怎么走）。
+ *
+ * 服务端渲染正文时没有给标题生成 id，所以在这里补。用「第几个标题」而不是标题文字来
+ * 生成 id：标题里全是全角冒号、空格和中文标点，按文字 slugify 早晚会撞车，或者生成一串
+ * %E4%B8%AD 这样的地址。序号只取决于标题在文中的位置，同一篇每次打开都一样，链接可分享。
+ */
+const TOC_MIN = 3; // 少于 3 个标题就别占一栏了，正文滚两下就看到底
+
+let tocHeads = [];
+
+function clearToc() {
+  tocHeads = [];
+  $('#wiki-toc').hidden = true;
+  $('#wiki-main').classList.remove('has-toc');
+  $('#wiki-toc-list').innerHTML = '';
+}
+
+function buildToc(doc) {
+  const body = $('#doc-body');
+  if (!body) return clearToc();
+
+  // 导入时正文整体降了一级（原文的 # 变成页面的 h2），所以从 h2 起收
+  const heads = [...body.querySelectorAll('h2, h3, h4')]
+    .map((el, i) => ({ el, id: `h-${i}`, level: Number(el.tagName.slice(1)), text: el.textContent.trim() }))
+    // 第一个大标题就是文章标题，抬头已经有面包屑和出处条，再列一遍是噪音
+    .filter((h) => h.text && h.text !== doc.title.trim());
+
+  if (heads.length < TOC_MIN) return clearToc();
+
+  // 缩进按「这篇里最浅的标题」算，不按绝对级别：有的篇目从 h2 起、有的从 h3 起
+  // （原文的 # 被降级成 h2、## 降成 h3），写死级别会让大半篇目的第一层就缩进。
+  const min = Math.min(...heads.map((h) => h.level));
+  const depth = (lv) => Math.min(Math.max(lv - min, 0), 2);
+
+  for (const h of heads) h.el.id = h.id;
+  $('#wiki-toc-list').innerHTML = heads
+    .map((h) => {
+      const d = depth(h.level);
+      return `<a class="toc-link${d ? ` toc-lv-${d}` : ''}" data-toc="${h.id}" href="#${h.id}">${esc(h.text)}</a>`;
+    })
+    .join('');
+  $('#wiki-toc-n').textContent = heads.length;
+  $('#wiki-toc').hidden = false;
+  $('#wiki-main').classList.add('has-toc');
+  tocHeads = heads;
+  // 带着 #h-3 进来时正文是后注入的，浏览器不会自己滚，这里补一次
+  if (!scrollToHash()) paintToc();
+}
+
+/**
+ * 当前读到哪一节：取「最后一条已经滚过表头下沿」的标题。
+ * 用滚动位置而不是 IntersectionObserver：长标题（两行）与短标题交替时，观察器的
+ * 「谁在视野里」会给出一串来回跳的答案，而「哪条线在上面」只有一个答案。
+ */
+function paintToc() {
+  if (!tocHeads.length) return;
+  const line = 96; // 表头 4rem + 一点余量
+  let cur = tocHeads[0].el;
+  for (const h of tocHeads) {
+    if (h.el.getBoundingClientRect().top <= line) cur = h.el;
+    else break;
+  }
+  for (const a of $('#wiki-toc-list').querySelectorAll('.toc-link')) {
+    a.setAttribute('aria-current', String(a.dataset.toc === cur.id));
+  }
+  // 大纲自己也要能滚：长文 40 个标题放不下，当前项得留在视野里
+  const box = $('#wiki-toc');
+  const active = $('#wiki-toc-list').querySelector('[aria-current="true"]');
+  if (!active || box.scrollHeight <= box.clientHeight + 8) return;
+  const a = active.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  if (a.top < b.top || a.bottom > b.bottom) {
+    box.scrollTop += a.top - b.top - box.clientHeight / 2 + a.height / 2;
+  }
+}
+
+function scrollToHash() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  const el = id ? document.getElementById(id) : null;
+  if (!el) return false;
+  el.scrollIntoView({ block: 'start' });
+  paintToc();
+  return true;
+}
+
 /* ---------------------------------- 入口 ---------------------------------- */
 
 async function showDoc(pathName) {
@@ -394,12 +480,14 @@ async function showDoc(pathName) {
   document.title = `${doc.title} · 知识库 · AI 产品经理学习地图`;
   $('#wiki-view').innerHTML = renderDoc(doc);
   hardenBody($('#doc-body'));
+  buildToc(doc);
   setCount(`正在读：<b>${esc(doc.title)}</b> · ${esc(sectionShort(doc.section))} · ${esc(doc.chars)} 字`);
   scrollNavToCurrent({ onlyIfOutside: true });
-  window.scrollTo(0, 0);
+  if (!location.hash) window.scrollTo(0, 0);
 }
 
 async function showList({ q, section }) {
+  clearToc(); // 列表页没有「本文」，哪来的本文大纲
   const url = `/api/wiki?limit=${LIST_LIMIT}&q=${encodeURIComponent(q)}&section=${encodeURIComponent(section)}`;
   const body = await fetchJSON(url);
 
@@ -475,6 +563,19 @@ async function main() {
   bindSearch();
   bindNav();
   bindLinks();
+  // 大纲的高亮跟着滚动走。用 rAF 合并，滚动时每帧最多算一次。
+  let raf = 0;
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        paintToc();
+      });
+    },
+    { passive: true }
+  );
   try {
     state.tree = await fetchJSON('/api/wiki/tree');
     state.flat = flatten(state.tree);

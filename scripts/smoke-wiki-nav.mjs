@@ -223,6 +223,101 @@ try {
   check('清空过滤后目录复原', filtered.restored === nav.docs, `${filtered.restored} 篇`);
   check('过滤不碰正文（也没刷新）', filtered.marker === 'alive');
 
+  // 5.5) 本文大纲（右栏）：左栏管「215 篇之间怎么走」，右栏管「这一篇之内怎么走」
+  //     挑用户点名的那篇（11 个标题、两层），大纲不出来或层级算错都会在这里现形
+  const toc = await evaluate(
+    cdp,
+    `(async () => {
+       window.__noReload = 'alive';
+       history.pushState(null, '', '/wiki.html?path=03-case-studies/chatbot-assistant/doubao.md');
+       dispatchEvent(new PopStateEvent('popstate'));
+       for (let i = 0; i < 60; i++) {
+         if (document.querySelectorAll('.toc-link').length) break;
+         await new Promise(r => setTimeout(r, 200));
+       }
+       const links = [...document.querySelectorAll('.toc-link')];
+       const heads = [...document.querySelectorAll('#doc-body h2, #doc-body h3, #doc-body h4')];
+       return {
+         hidden: document.getElementById('wiki-toc').hidden,
+         n: links.length,
+         counter: document.getElementById('wiki-toc-n').textContent,
+         texts: links.map(a => a.textContent.trim()),
+         depths: links.map(a => (a.className.match(/toc-lv-(\\d)/) || [null, '0'])[1]),
+         ids: links.map(a => a.dataset.toc),
+         hrefs: links.map(a => a.getAttribute('href')),
+         headIds: heads.map(h => h.id),
+         docTitle: heads[0]?.textContent.trim() ?? '',
+         cols: getComputedStyle(document.getElementById('wiki-main')).gridTemplateColumns,
+         marker: window.__noReload ?? '(变量没了)',
+       };
+     })()`
+  );
+  check('正文右边出现本文大纲', !toc.hidden && toc.n >= 8, `${toc.n} 个小节，计数显示 ${toc.counter}`);
+  check('大纲条数与大标题一一对应', toc.ids.every((id) => toc.headIds.includes(id)), `标题 id：${toc.headIds.filter(Boolean).length} 个`);
+  check('每个大纲条目都指向文中真实存在的标题', toc.hrefs.every((h, i) => h === `#${toc.ids[i]}`) && toc.ids.every((id) => toc.headIds.includes(id)));
+  check('文章标题本身没有被重复列进大纲', toc.docTitle !== '' && !toc.texts.includes(toc.docTitle), `文章标题「${toc.docTitle}」`);
+  check('两层标题都按层级缩进了', toc.depths.includes('0') && toc.depths.includes('1'), `各层个数 ${JSON.stringify(toc.depths.reduce((m, d) => (m[d] = (m[d] ?? 0) + 1, m), {}))}`);
+  check('有大纲时正文让出第三栏', toc.cols.split(' ').length === 3, `栏宽 ${toc.cols}`);
+  check('渲染大纲没有整页刷新', toc.marker === 'alive');
+
+  // 5.6) 点大纲：跳到那一节、地址栏记下锚点、高亮跟着走
+  const tocClick = await evaluate(
+    cdp,
+    `(async () => {
+       const a = document.querySelectorAll('.toc-link')[7];
+       const want = a.dataset.toc;
+       const before = location.hash;
+       a.click();
+       await new Promise(r => setTimeout(r, 800));
+       const el = document.getElementById(location.hash.slice(1));
+       return {
+         want, before, after: location.hash,
+         top: el ? Math.round(el.getBoundingClientRect().top) : null,
+         scrollY: Math.round(window.scrollY),
+         current: document.querySelector('.toc-link[aria-current="true"]')?.dataset.toc ?? null,
+         marker: window.__noReload ?? '(变量没了)',
+       };
+     })()`
+  );
+  check('点大纲跳到那一节，锚点写进地址栏', tocClick.after === `#${tocClick.want}`, `${tocClick.before || '(空)'} → ${tocClick.after}`);
+  check('跳到的标题停在表头下面，没被压住', tocClick.top !== null && tocClick.top > 40 && tocClick.top < 140, `距顶部 ${tocClick.top}px`);
+  check('跳转后当前小节高亮跟过去了', tocClick.current === tocClick.want, `高亮在 ${tocClick.current}`);
+  check('点大纲也没有整页刷新', tocClick.marker === 'alive');
+
+  const tocSpy = await evaluate(
+    cdp,
+    `(async () => {
+       window.scrollTo(0, 0);
+       await new Promise(r => setTimeout(r, 700));
+       return {
+         current: document.querySelector('.toc-link[aria-current="true"]')?.dataset.toc ?? null,
+         first: document.querySelector('.toc-link')?.dataset.toc ?? null,
+       };
+     })()`
+  );
+  check('滚回顶部，高亮回到第一条', tocSpy.current === tocSpy.first && tocSpy.first !== null, `高亮在 ${tocSpy.current}`);
+
+  // 5.7) 标题太少的篇目：不许硬凑一栏，也不许留一栏空白
+  const tocGone = await evaluate(
+    cdp,
+    `(async () => {
+       history.pushState(null, '', '/wiki.html?path=00-roadmap/README.md');
+       dispatchEvent(new PopStateEvent('popstate'));
+       await new Promise(r => setTimeout(r, 1800));
+       const main = document.getElementById('wiki-main');
+       return {
+         hidden: document.getElementById('wiki-toc').hidden,
+         links: document.querySelectorAll('.toc-link').length,
+         hasClass: main.classList.contains('has-toc'),
+         cols: getComputedStyle(main).gridTemplateColumns,
+         marker: window.__noReload ?? '(变量没了)',
+       };
+     })()`
+  );
+  check('标题少的篇目不硬凑大纲', tocGone.hidden && tocGone.links === 0 && !tocGone.hasClass);
+  check('没有大纲时正文吃满两栏，不留空白', tocGone.cols.split(' ').length === 2, `栏宽 ${tocGone.cols}`);
+  check('切换篇目时大纲收掉也没有整页刷新', tocGone.marker === 'alive');
+
   // 6) 窄屏：左栏收成抽屉，点「目录」拉出来，选完一篇自动收起
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 520, height: 900, deviceScaleFactor: 2, mobile: true });
   const drawer = await evaluate(
@@ -244,7 +339,7 @@ try {
   check('选完一篇抽屉自动收起', drawer.after === 'false', `data-open=${drawer.after}`);
   check('窄屏这一串操作也没有整页刷新', drawer.marker === 'alive');
 
-  console.log(fails.length ? `\n❌ 有 ${fails.length} 项没通过：${fails.join('；')}` : '\n✅ 左栏目录：点开、高亮、翻页、后退、过滤、窄屏抽屉，全部走通且不刷页');
+  console.log(fails.length ? `\n❌ 有 ${fails.length} 项没通过：${fails.join('；')}` : '\n✅ 左栏目录 + 右栏本文大纲：点开、高亮、翻页、后退、过滤、跳小节、窄屏抽屉，全部走通且不刷页');
   process.exitCode = fails.length ? 1 : 0;
 } finally {
   try {

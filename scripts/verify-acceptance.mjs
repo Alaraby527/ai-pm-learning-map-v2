@@ -897,4 +897,50 @@ async function layerWikiNav() {
   );
   const hardJump = /location\.(href|reload)\s*=/.test(js);
   check('nav', '站内跳转不用整页刷新', !hardJump && js.includes('pushState'), hardJump ? 'wiki.js 里有整页跳转' : `pushState 已接上`);
+
+  /* ---------------- 本文大纲（右栏）：一篇之内的导航 ----------------
+   * 用户原话：「我点进去的细分部分还没没有，比如：豆包案例拆解:3 亿月活之后如何收费，
+   * 这种颗粒度的也可以做一个侧边的导航」。
+   * 左栏管「215 篇之间怎么走」，这一栏管「一篇之内怎么走」，两件事别混。
+   */
+  const tocIds = ['wiki-main', 'wiki-toc', 'wiki-toc-list', 'wiki-toc-n'];
+  const missingToc = tocIds.filter((id) => !html.includes(`id="${id}"`));
+  check('nav', '页面有本文大纲那一栏', missingToc.length === 0, missingToc.length ? `wiki.html 缺 ${missingToc.join('、')}` : `${tocIds.length} 个锚点齐全`);
+  // 一开始必须 hidden：没有标题的篇目不该留一栏空白，页面也不该先闪一下空栏再收掉
+  check('nav', '大纲默认收起（没有标题的篇目不留空白）', /id="wiki-toc"[^>]*\shidden/.test(html), /id="wiki-toc"[^>]*\shidden/.test(html) ? '初始 hidden' : '初始就是展开的');
+
+  // 服务端渲染正文时没有给标题生成 id，所以大纲完全靠前端现算 —— 这几条是「算法没写歪」
+  const collectsHeads = /querySelectorAll\('h2, h3, h4'\)/.test(js) && js.includes('#doc-body');
+  check('nav', '大纲从正文的标题现算，不用另抄一份目录', collectsHeads, collectsHeads ? '从 #doc-body 的 h2/h3/h4 收' : 'wiki.js 里找不到从正文收标题的代码');
+  const givesIds = /el\.id\s*=\s*h\.id/.test(js) && js.includes('`h-${i}`');
+  check('nav', '给标题补 id（服务端渲染时没有），大纲才锚得住', givesIds, givesIds ? 'id 由位置生成 h-N' : 'wiki.js 里没有补 id');
+  // 缩进必须按「这篇里最浅的标题」算：有的篇目从 h2 起、有的从 h3 起，写死级别会让大半篇目第一层就缩进
+  const relativeDepth = js.includes('Math.min(...heads.map') && js.includes('toc-lv-');
+  check('nav', '层级缩进按这篇最浅的标题算，不写死 h2/h3/h4', relativeDepth, relativeDepth ? '相对层级' : '可能写死了绝对级别');
+  const spy = /addEventListener\(\s*'scroll'/.test(js);
+  check('nav', '滚动时高亮跟着走（否则大纲只是一份死目录）', spy, spy ? '已接滚动监听' : '没有滚动监听');
+  const listClears = /async function showList[^]*?clearToc\(\)/.test(js);
+  check('nav', '列表页不显示本文大纲（那里没有「本文」）', listClears, listClears ? 'showList 里收掉了' : 'showList 没有收掉大纲');
+
+  const css = (await get('/tailwind.css')).body;
+  // 不能只查 `.wiki-main.has-toc` 这个子串：`.wiki-main.has-toc-x{...}` 里也有它。
+  // 证伪时真踩到了这一点 —— 注入把类名改成了 has-toc-x，这条却照样绿。
+  // 要查就把规则的值挖出来数栏数，别查「有没有出现过」。
+  const cols = (sel) => {
+    const m = css.match(new RegExp(`${sel}\\s*\\{[^}]*?grid-template-columns:\\s*([^;}]+)`));
+    return m ? m[1].trim().split(/\s+/).length : 0;
+  };
+  const baseTracks = cols('\\.wiki-main');
+  const tocTracks = cols('\\.wiki-main\\.has-toc');
+  check('nav', '有大纲三栏、没大纲两栏（正文不被白占一栏）', baseTracks === 2 && tocTracks === 3, `无大纲 ${baseTracks} 栏 / 有大纲 ${tocTracks} 栏`);
+  const tocStyled = css.includes('.toc-link') && css.includes('.toc-lv-1');
+  check('nav', '大纲条目有样式（含缩进层级）', tocStyled, tocStyled ? '.toc-link / .toc-lv-1 都在' : '样式没编进 tailwind.css');
+
+  // 上面全是读源码。大纲是**客户端现算**的，源码读得再细也只能证明「接线在」，
+  // 证明「真的画出来了」必须跑一次浏览器拿执行完 JS 的 DOM。
+  const dom = browserDom('/wiki.html?path=03-case-studies/chatbot-assistant/doubao.md');
+  const tocLinks = dom ? (dom.match(/class="toc-link/g) ?? []).length : -1;
+  check('nav', '浏览器里真的把本文大纲画出来了（不只是接了线）', tocLinks >= 8, dom ? `${tocLinks} 个大纲条目` : '没有可用的浏览器');
+  const thirdColOn = dom ? /wiki-main[^"]*has-toc/.test(dom) : false;
+  check('nav', '有大纲时正文让出第三栏', thirdColOn, thirdColOn ? '已切到三栏' : '没有切到三栏');
 }

@@ -46,8 +46,9 @@
   </div>
 </section>
 
-<!-- 左栏目录 + 右栏正文。左栏宽屏常驻并自己滚动，窄屏收成抽屉。 -->
-<main class="mx-auto grid max-w-6xl gap-8 px-6 pt-8 pb-16 lg:grid-cols-[17rem_minmax(0,1fr)]">
+<!-- 左栏目录 + 中间正文 + 右栏本文大纲。左栏宽屏常驻并自己滚动，窄屏收成抽屉。
+     右栏只在正文里真的有标题时才出现（见 wiki.js 的 buildToc），没有标题的篇目不占这栏。 -->
+<main class="wiki-main mx-auto grid max-w-6xl gap-8 px-6 pt-8 pb-16" id="wiki-main">
   <aside class="wiki-nav" id="wiki-nav" aria-label="知识库目录">
     <div class="wiki-nav-head">
       <span class="wiki-nav-title">知识库目录</span>
@@ -63,6 +64,15 @@
   <div class="min-w-0">
     <div id="wiki-view"><p class="loading" id="wiki-loading"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在加载知识库…</p></div>
   </div>
+
+  <!-- 本文大纲：进正文后由 wiki.js 现算，没有标题就保持 hidden -->
+  <aside class="wiki-toc" id="wiki-toc" aria-label="本文大纲" hidden>
+    <div class="wiki-toc-head">
+      <span class="wiki-toc-title">本文大纲</span>
+      <span class="wiki-toc-n" id="wiki-toc-n">—</span>
+    </div>
+    <nav class="wiki-toc-body" id="wiki-toc-list"></nav>
+  </aside>
 </main>
 
 <footer class="bg-ink text-center text-xs text-[#c9d0e3]">
