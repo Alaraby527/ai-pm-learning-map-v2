@@ -2,8 +2,19 @@
 
 `tasks.md` 只记「当前这一增量要交付什么」，做完就提交。这里放已经想清楚、但还没排进增量的事。
 
-- T63 前置自测（参照 placement 机制，题面自写）：2 张表 + `placement.html` + 2 接口 + 12 题（每层 2–3 题）→ 给出「从哪层开始、跳过哪些节点」
+## 学习闭环的下一步
+
+- T63 前置自测（参照 placement 机制，题面自写）：2 张表 + `placement.html` + 2 接口 + 12 题（每层 2–3 题）→ 给出「从哪层开始、跳过哪些节点」。
+  ⚠️ 与已拍板的「预先测试只留『先猜 1 题』」有张力：要做就先想清楚它比每节点那 1 题多买到什么，否则不做
 - T64 情境题（参照 practice 机制）：1 张表 + 15 道三档反馈题，专考「会不会判断」而不是「记不记得」
-- T65 术语表页：把 20 份课里的术语收成一页跨节点速查
-- T67 让 `scripts/import-wiki.mjs` 的源文件路径可传入（现在写死 `.run/ref-aipm-map/data/vendor/wiki.json`），并决定是否把 `wiki.json`（1.5MB、CC BY-NC-SA 4.0）随仓库提交 —— 否则别人克隆下来无法重建这 197 篇原文
-- T68 12 周推进表：`buildWeeks()` + `/api/plan/weeks` + 首页一张周表，与复习队列分区显示
+- T65 术语表页：把 **48 份课**（原写 20，课程已补齐）的 `concepts` 抽成一页跨节点速查，不手写第二份真相源
+
+## 原件与新鲜度
+
+- T67 让 `scripts/import-wiki.mjs` 的源文件路径可传入（现在写死 `.run/ref-aipm-map/data/vendor/wiki.json`），并决定是否把 `wiki.json`（1.5MB、CC BY-NC-SA 4.0）随仓库提交 —— 否则别人克隆下来无法重建这 215 篇原文
+- T78 把「上游有没有新篇目」做成站点可见：`scripts/sync-wiki.mjs` 现在得手动跑，首页加一行「知识库同步于 X，上游最新 215 篇」+ 一个体检按钮，才算兑现用户「实时更新、不会过时」的要求
+- T79 资源新鲜度巡检定时化：`resources` 已有 `pushed_at` / `stale` 派生字段与 `sync_runs` 记录，但没有「每周自动跑一次 metadata 同步」的机制；用户要的「不过时」在资源侧还只是手动
+
+## 内容深度
+
+- T80 48 份课里 `s-portfolio` 等少数节点的 `task.minutes` 与 `est_minutes` 口径要复核一遍（现约定 `task.minutes` ≤ 60）

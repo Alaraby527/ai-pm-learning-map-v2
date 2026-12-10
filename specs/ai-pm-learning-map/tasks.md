@@ -97,3 +97,12 @@
 - [x] T62 原链接可达：课程「出处」与「深入阅读」都变成真链接（提交 4e2f6d1），资源表保留 star/推送时间/可能过时
 - [x] T66 用户裁决（2026-12-10）：① AIPM-Wiki 197 篇全文入库，接受 CC BY-NC-SA 4.0 的署名/非商用/同协议约束；② 12 周推进表与复习队列**并存**，首页分区显示、不合并成一个「今日任务」列表
 - [x] T68 12 周推进表：`buildWeeks()`（从日计划派生，周数算出来不写死）+ `/api/plan/weeks` + 首页 `#weeks-block`，与复习队列分区显示。交付：9 周 / 41 个学习日（每周 5 天 × 每天 1.5 小时），pace 告诉你 12 周收工需每天 46 分钟
+
+## 补完后三层 28 个空节点（2026-12-10，用户 m03678「可以」）
+- [x] T69 写 `eval-engineering` 层 12 门课（含 `e-agent-hardening`「把玩具 Agent 升级为生产级」与 `e-harness`「Agent Harness」——用户「从玩具 demo 到企业级」的全部内容都压在这两个节点上）
+- [x] T70 写 `shipping` 层 7 门课（s-mvp-scope / s-tech-collab / s-launch / s-pricing / s-roi / s-portfolio / s-interview）
+- [x] T71 写 `ai-design` 层 9 门课（d-problem-to-capability / d-nondeterminism / d-ux-patterns / d-trust / d-human-in-loop / d-data-flywheel / d-prd-ai / d-multi-agent / d-case-study）
+- [x] T72 全库 48/48 节点有课；`loadLessons().skipped` 为空；`node .run/check-one.mjs --all` 全绿；抽读 4 份核对 digest 出处不是编的。证据：48 份课 / 196 道题（每题 key_points ≥3）/ 48 张复习卡；`node .run/check-one.mjs --all` → 合格 48/48；`tests/learn.test.mjs` 改造为全库覆盖断言（原来只测「没有课的节点也能打开」，现在按节点逐个断言），123/123 通过
+- [x] T75 **引用可读性闸门**（2026-12-10 事故后加）：验收脚本新增 `layerProvenance()`，逐份课核对 digest/deep_read 引用的原文真在库里可点开、deep_read 挂的仓库真在 `resources` 里。证据：故意把 `f-problem-framing` 已修好的引用改回不存在的篇目，闸门立刻变红，随即撤回（falsification 通过）
+- [x] T76 **知识库与上游对齐**：新增 `scripts/sync-wiki.mjs` 体检/补齐本地快照（走 GitHub contents API，`--write` 才落盘）；`import-wiki.mjs` 改为 UPSERT 并写入逐篇 `source`；补齐上游 18 篇 → **215 篇 / 799,638 字**入库。`wiki-map.mjs` 同步补 18 条映射与说明（NODE_MAP / MAP_NOTES 各 215 键，与快照双向零差异），重跑 `link-wiki.mjs` → 挂载 325 条、**48/48 节点都有原文可读**（补前 45/48，`a-agent-build`、`e-practice`、`f-prioritization` 三个核心节点站内读不到东西）。验收脚本再加 3 条（每节点都有原文 / 映射 path 都对得上 / 没有没写说明的黑户）→ 73/73
+- [x] T77 撤回一次误判的代价记录：`f-problem-framing` 曾因「本地 197 篇里搜不到」被判定为编造引用并整份改写，实际上游 200 OK、是快照不全。已还原该文件到 HEAD 并补齐快照；正确处置已写进 AGENTS.md（先排除「镜子不全」再谈编造）
