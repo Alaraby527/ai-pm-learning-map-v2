@@ -1,6 +1,7 @@
-// 外部知识库（archlizheng/AIPM-Wiki，CC BY-NC-SA 4.0）197 篇文档 → 本站 48 个节点的编辑映射。
+// 外部知识库（archlizheng/AIPM-Wiki，CC BY-NC-SA 4.0）215 篇文档 → 本站 48 个节点的编辑映射。
 // 唯一消费者：scripts/link-wiki.mjs（导入期）。运行时不读此文件，也不解析 Markdown。
-// 值与 notes 的键必须与 wiki.json 的 197 个 path 一一对应；[] 表示这篇没有明确对应的学习节点。
+// 值与 notes 的键必须与 wiki.json 的 215 个 path 一一对应；[] 表示这篇没有明确对应的学习节点。
+// 上游还会有新篇目：跑 `node scripts/sync-wiki.mjs` 体检缺哪几篇，`--write` 补齐后记得在这里加映射。
 
 export const WIKI_NODE_MAP = {
   // ---- 00-roadmap ----
@@ -74,6 +75,20 @@ export const WIKI_NODE_MAP = {
   '02-pm-skills/prd-and-design/ai-native-vs-plus-ai.md': ['d-problem-to-capability'],
   '02-pm-skills/prd-and-design/ai-prd-guide.md': ['d-prd-ai', 'f-prd'],
   '02-pm-skills/prd-and-design/fallback-and-feedback-design.md': ['d-nondeterminism', 'd-ux-patterns', 'd-data-flywheel'],
+  // 以下 12 篇是 2026-12-10 从上游补齐的：原先本地快照只有 197 篇，漏了这批，
+  // 导致 f-problem-framing 挂的 ai-demand-discovery.md 站内读不到（引用是真的，镜子不全）。
+  '02-pm-skills/prd-and-design/ai-demand-discovery.md': ['f-problem-framing', 'd-problem-to-capability'],
+  '02-pm-skills/prd-and-design/computer-use-product-design.md': ['a-multimodal', 'd-ux-patterns'],
+  '02-pm-skills/prd-and-design/document-intelligence-design.md': ['a-multimodal', 'd-problem-to-capability'],
+  '02-pm-skills/prd-and-design/realtime-voice-agent-design.md': ['a-multimodal', 'd-ux-patterns'],
+  '02-pm-skills/ai-product-operations/agent-memory-design.md': ['a-agent', 'a-agent-build', 'a-context'],
+  '02-pm-skills/ai-product-operations/poc-to-production-adoption.md': ['s-mvp-scope', 'e-harness', 's-launch'],
+  '02-pm-skills/cost-and-tech/agent-platform-selection-and-governance.md': ['f-prioritization', 's-tech-collab', 'e-harness'],
+  '02-pm-skills/practice/README.md': ['e-practice'],
+  '02-pm-skills/practice/internal-service-discovery.md': ['f-problem-framing', 'e-practice'],
+  '02-pm-skills/practice/internal-service-prd.md': ['f-prd', 'd-prd-ai', 'e-practice'],
+  '02-pm-skills/practice/internal-service-evaluation.md': ['e-practice', 'e-dataset', 'e-metrics'],
+  '02-pm-skills/practice/internal-service-adoption.md': ['s-launch', 'e-practice'],
   '02-pm-skills/vibe-coding/README.md': [],
   '02-pm-skills/vibe-coding/from-idea-to-demo.md': ['f-prototype'],
   '02-pm-skills/vibe-coding/tool-landscape.md': ['f-prototype'],
@@ -109,6 +124,8 @@ export const WIKI_NODE_MAP = {
   '03-case-studies/vertical/harvey-legal-ai.md': ['d-case-study', 'e-safety'],
   '03-case-studies/vertical/khanmigo.md': ['d-case-study', 'f-metrics'],
   '03-case-studies/vertical/openevidence.md': ['d-case-study', 'd-trust'],
+  '03-case-studies/chatbot-assistant/google-workspace-agents.md': ['d-case-study'],
+  '03-case-studies/vertical/docusign-contract-agents.md': ['d-case-study', 'e-safety'],
   // ---- 04-interview ----
   '04-interview/README.md': [],
   '04-interview/basics/README.md': [],
@@ -200,6 +217,10 @@ export const WIKI_NODE_MAP = {
   '04-interview/product-design/design-ecommerce-customer-service-bot.md': ['d-nondeterminism', 'f-metrics', 'a-rag'],
   '04-interview/product-design/design-wechat-ai-feature.md': ['d-ux-patterns', 'e-safety'],
   '04-interview/product-design/real-vs-fake-ai-demand.md': ['f-problem-framing', 'd-problem-to-capability'],
+  '04-interview/product-design/agent-memory-correction-deletion.md': ['s-interview', 'd-trust', 'e-safety'],
+  '04-interview/product-design/agent-retry-duplicate-request.md': ['s-interview', 'd-nondeterminism'],
+  '04-interview/product-design/poc-production-readiness.md': ['s-interview', 'e-agent-hardening', 'e-harness'],
+  '04-interview/product-design/voice-interruption-action-boundary.md': ['s-interview', 'd-ux-patterns'],
   // ---- 05-resources ----
   '05-resources/README.md': [],
   '05-resources/books.md': [],
@@ -280,6 +301,18 @@ export const WIKI_MAP_NOTES = {
   '02-pm-skills/prd-and-design/ai-native-vs-plus-ai.md': '判断该重构为 AI Native 还是叠加 +AI',
   '02-pm-skills/prd-and-design/ai-prd-guide.md': 'AI PRD 多出效果定义能力边界等章节',
   '02-pm-skills/prd-and-design/fallback-and-feedback-design.md': '兜底反馈预期管理三件套交互设计',
+  '02-pm-skills/prd-and-design/ai-demand-discovery.md': '企业需求发现的证据分层与立项评分卡',
+  '02-pm-skills/prd-and-design/computer-use-product-design.md': '让模型操作界面的可撤回与确认点设计',
+  '02-pm-skills/prd-and-design/document-intelligence-design.md': '文档抽取类产品的字段级准确率与人工复核',
+  '02-pm-skills/prd-and-design/realtime-voice-agent-design.md': '实时语音的打断处理与动作边界',
+  '02-pm-skills/ai-product-operations/agent-memory-design.md': '记忆的写入检索过期与纠错删除',
+  '02-pm-skills/ai-product-operations/poc-to-production-adoption.md': 'POC 到生产的采纳障碍与推进节奏',
+  '02-pm-skills/cost-and-tech/agent-platform-selection-and-governance.md': 'Agent 平台选型要素与治理边界',
+  '02-pm-skills/practice/README.md': '内部服务 AI 化四件套的入口页',
+  '02-pm-skills/practice/internal-service-discovery.md': '内部服务需求发现与价值排序（含练习）',
+  '02-pm-skills/practice/internal-service-prd.md': '内部服务 AI 功能的 PRD 写法（含练习）',
+  '02-pm-skills/practice/internal-service-evaluation.md': '内部服务评测集与验收口径（含练习）',
+  '02-pm-skills/practice/internal-service-adoption.md': '内部服务上线推广与采纳率（含练习）',
   '02-pm-skills/vibe-coding/README.md': '板块目录页，只列子文档',
   '02-pm-skills/vibe-coding/from-idea-to-demo.md': '不写代码把想法做成可点原型的方法论',
   '02-pm-skills/vibe-coding/tool-landscape.md': '做原型的 AI 编程工具分类与选型',
@@ -315,6 +348,8 @@ export const WIKI_MAP_NOTES = {
   '03-case-studies/vertical/harvey-legal-ai.md': '法律垂类高合规企业 AI 的落地拆解',
   '03-case-studies/vertical/khanmigo.md': '教育 AI 成效指标定义与采纳率教训',
   '03-case-studies/vertical/openevidence.md': '医疗证据分级：答案挂证据与信任设计',
+  '03-case-studies/chatbot-assistant/google-workspace-agents.md': '办公套件内嵌 Agent 的权限与授权范围',
+  '03-case-studies/vertical/docusign-contract-agents.md': '合同类 Agent 的准确性门槛与合规约束',
   // ---- 04-interview ----
   '04-interview/README.md': '题库章节目录页，只列题型分类',
   '04-interview/basics/README.md': '基础概念题目录页，只列题目链接',
@@ -406,6 +441,10 @@ export const WIKI_MAP_NOTES = {
   '04-interview/product-design/design-ecommerce-customer-service-bot.md': '意图知识动作三层与分层兜底指标',
   '04-interview/product-design/design-wechat-ai-feature.md': '嵌入已有路径的克制设计与聊天隐私边界',
   '04-interview/product-design/real-vs-fake-ai-demand.md': '四问过滤伪需求，从最轻手段验证',
+  '04-interview/product-design/agent-memory-correction-deletion.md': '记忆纠错与删除请求的产品与技术处理',
+  '04-interview/product-design/agent-retry-duplicate-request.md': '重试导致重复执行的幂等设计',
+  '04-interview/product-design/poc-production-readiness.md': 'POC 转生产的就绪清单与常见卡点',
+  '04-interview/product-design/voice-interruption-action-boundary.md': '语音打断后动作边界与确认时机',
   // ---- 05-resources ----
   '05-resources/README.md': '资源导航目录页，只列四个清单',
   '05-resources/books.md': '书单清单页，无对应学习节点',

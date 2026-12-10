@@ -261,24 +261,33 @@ if (isMain) {
     const db = openDb(DB_PATH);
     ensureWikiTables(db);
     const now = new Date().toISOString();
-    const exists = db.prepare('SELECT id, markdown, html FROM wiki_docs WHERE path = ?');
+    const exists = db.prepare('SELECT id, markdown, html, source, title FROM wiki_docs WHERE path = ?');
     const ins = db.prepare(
       `INSERT INTO wiki_docs (path, section, title, chars, source, license, source_url, markdown, html, imported_at)
        VALUES (?,?,?,?,?,?,?,?,?,?)`
     );
-    const upd = db.prepare('UPDATE wiki_docs SET section=?, title=?, chars=?, markdown=?, html=?, imported_at=? WHERE id=?');
+    // 署名与许可也放进 UPDATE：改了来源说明（例如从第三方镜像改成直接取自上游）重跑时必须铺得进去，
+    // 否则库里会留着一份过期署名 —— 这是许可义务，不是可选项。
+    const upd = db.prepare('UPDATE wiki_docs SET section=?, title=?, chars=?, source=?, license=?, source_url=?, markdown=?, html=?, imported_at=? WHERE id=?');
     let inserted = 0;
     let updated = 0;
     let skipped = 0;
     db.exec('BEGIN');
     for (const d of rendered) {
+      // 单篇可以自带 source（补齐进来的那批来自上游仓库本体，跟镜像批次不是同一条来源）
+      const src = d.source ?? meta.source;
       const row = exists.get(d.path);
       if (!row) {
-        ins.run(d.path, d.section, d.title, d.chars ?? d.markdown.length, meta.source, meta.license, meta.url, d.markdown, d.html, now);
+        ins.run(d.path, d.section, d.title, d.chars ?? d.markdown.length, src, meta.license, meta.url, d.markdown, d.html, now);
         inserted += 1;
-      } else if (row.markdown !== d.markdown || row.html !== d.html) {
-        // html 也要比：改了渲染器而正文没变时，重跑必须能把新渲染结果铺进库
-        upd.run(d.section, d.title, d.chars ?? d.markdown.length, d.markdown, d.html, now, row.id);
+      } else if (
+        row.markdown !== d.markdown ||
+        row.html !== d.html ||
+        row.source !== src ||
+        row.title !== (d.title ?? row.title)
+      ) {
+        // 正文、渲染结果、署名、标题，任何一样变了都要重铺
+        upd.run(d.section, d.title, d.chars ?? d.markdown.length, src, meta.license, meta.url, d.markdown, d.html, now, row.id);
         updated += 1;
       } else {
         skipped += 1;

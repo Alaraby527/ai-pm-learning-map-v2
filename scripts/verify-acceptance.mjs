@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../apps/api/db.mjs';
 import { loadLessons } from '../apps/api/seed/lessons.mjs';
+import { NODES } from '../apps/api/seed/nodes.mjs';
 import { validateWeeksPayload } from '../packages/contracts/index.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:4317';
@@ -149,6 +150,120 @@ async function layerLearn() {
   check('content', '课程文件数 == 数据库行数 == /api/health', dbLessons === lessons.length && health.body.learn.node_lessons === lessons.length, `db=${dbLessons} file=${lessons.length} api=${health.body.learn.node_lessons}`);
   check('content', '自测题数 == 文件题目总数 == /api/health', dbQuestions === fileQuestions && health.body.learn.node_questions === fileQuestions, `db=${dbQuestions} file=${fileQuestions} api=${health.body.learn.node_questions}`);
   check('content', '每个有课的节点都排进了复习队列', dbCards === dbLessons && health.body.learn.due_today === dbLessons, `cards=${dbCards} lessons=${dbLessons} due=${health.body.learn.due_today}`);
+
+  // 课程覆盖：前两层写完不算完，后三层曾长期是空壳（节点页成了跳板，违反 AGENTS.md「节点页是老师」）
+  const taught = new Set(lessons.map((l) => l.node_id));
+  const missing = NODES.filter((n) => !taught.has(n.id)).map((n) => n.id);
+  check('content', '全库每个节点都有课（没有空壳节点）', missing.length === 0, missing.length ? `缺 ${missing.length} 个：${missing.slice(0, 6).join('、')}` : `${taught.size}/${NODES.length}`);
+  for (const layer of ['ai-design', 'eval-engineering', 'shipping']) {
+    const ids = NODES.filter((n) => n.layer_id === layer).map((n) => n.id);
+    const gap = ids.filter((id) => !taught.has(id));
+    check('content', `${layer} 整层都有课`, gap.length === 0, gap.length ? `缺 ${gap.join('、')}` : `${ids.length} 个节点全有课`);
+  }
+  // 用户点名的两个节点：他要的「从玩具 demo 升级到企业级 agent」全压在这里
+  for (const id of ['e-agent-hardening', 'e-harness']) {
+    const l = lessons.find((x) => x.node_id === id);
+    check('content', `「${id}」有课且带深挖题`, Boolean(l) && l.questions.some((q) => q.level === 'apply' || q.level === 'analyze'), l ? `${l.concepts.length} 概念 / ${l.questions.length} 题` : '缺课');
+  }
+  // 每份课都必须有能考住人的题，不能整门都是背诵题
+  const noDeep = lessons.filter((l) => !l.questions.some((q) => q.level === 'apply' || q.level === 'analyze')).map((l) => l.node_id);
+  check('content', '每份课都有至少 1 道 apply/analyze 级题目', noDeep.length === 0, noDeep.length ? noDeep.join('、') : `${lessons.length} 份全达标`);
+  // 出处不许编：digest/deep_read 的仓库名必须落在该节点真实挂载的资源里（validateLesson 已查，这里对整库再对一次账）
+  const offBook = lessons.filter((l) => (l.digest ?? []).some((d) => !String(d.source).includes('/'))).map((l) => l.node_id);
+  check('content', '课程出处都写成了 owner/repo 形式（不是空话）', offBook.length === 0, offBook.length ? offBook.join('、') : `${lessons.length} 份全达标`);
+}
+
+// ── 出处真实性：引用不许编造 ──────────────────────────────────
+/**
+ * 这一组是为一次真实事故立的闸门。`f-problem-framing.json` 曾把三处出处挂在**不存在**的知识库文档上
+ * （`docs/02-pm-skills/prd-and-design/ai-demand-discovery.md`），连它声称的小节名「证据层级」
+ * 「从流程损耗找到 AI 介入点」和示例「内部 IT 服务助手」全是编的。当时那条断言只查了
+ * 「source 里有没有斜杠」，所以一路放行到了页面上。
+ *
+ * 现在的规则改成「必须能在这三张表里对上」：
+ *   · `wiki_docs.path`       —— 引用里出现的每个 .md 都必须真有这篇（允许带 docs/ 前缀）
+ *   · `wiki_docs.title`      —— 按篇目名引用时，必须能唯一命中真实标题
+ *   · `resources.full_name`  —— deep_read 挂的仓库必须已经入过库
+ */
+async function layerProvenance() {
+  const db = openDb(DB_PATH);
+  const { lessons } = loadLessons();
+  const docs = db.prepare('SELECT id, path, title FROM wiki_docs').all();
+  const repos = new Set(db.prepare('SELECT full_name FROM resources').all().map((r) => r.full_name));
+  const pathSet = new Set(docs.map((d) => d.path));
+  const norm = (s) => String(s).replace(/[「」《》""'']/g, '').replace(/\s+/g, '').trim();
+  const titles = docs.map((d) => ({ id: d.id, t: norm(d.title) }));
+
+  /**
+   * 引用里出现的每个 .md 路径（去掉书写时多加的 docs/ 前缀）都必须真有这篇。
+   * scope='prose' 时只查**能归到知识库**的路径（首段就是知识库的顶层目录，目录名从库里取，
+   * 不写死）：这样才能既抓住编造的 wiki 路径，又不误伤别的仓库自己的文档路径
+   * —— 审计时的教训就是「判断引用是否编造必须先把路径归到它所属的那个仓库」。
+   */
+  const wikiDirs = new Set(docs.map((d) => d.path.split('/')[0]));
+  const wikiBases = new Set(docs.map((d) => d.path.split('/').pop()));
+  const badMd = [];
+  const citeMd = (nodeId, text, scope = 'prose') => {
+    for (const m of String(text).matchAll(/([0-9A-Za-z_\-./]+\.md)/g)) {
+      const raw = m[1];
+      const p = raw.replace(/^docs\//, '');
+      if (scope === 'citation') {
+        // 整条引用都写在「archlizheng/AIPM-Wiki（…）」里，归属明确：光文件名也按知识库查
+        if (!p.includes('/')) {
+          if (!wikiBases.has(p)) badMd.push(`${nodeId}: ${raw}`);
+        } else if (!pathSet.has(p)) {
+          badMd.push(`${nodeId}: ${raw}`);
+        }
+        continue;
+      }
+      // 散文：只有首段是知识库目录的才归到知识库，别的仓库自己的 docs/ 一律放过
+      if (!wikiDirs.has(p.split('/')[0])) continue;
+      if (!pathSet.has(p)) badMd.push(`${nodeId}: ${raw}`);
+    }
+  };
+  /** 没有 .md 的引用按篇目名解析：≥8 字用包含匹配（写手常截短长标题），<8 字必须完全等于 */
+  const badTitle = [];
+  const citeTitle = (nodeId, text) => {
+    const n = norm(text);
+    if (!n) return;
+    if (/^\d+$/.test(n)) {
+      if (!docs.some((d) => d.id === Number(n))) badTitle.push(`${nodeId}: 篇号 ${n}`);
+      return;
+    }
+    const hits = titles.filter((x) => (n.length >= 8 ? x.t.includes(n) : x.t === n));
+    if (hits.length !== 1) badTitle.push(`${nodeId}: ${n.slice(0, 42)}${hits.length > 1 ? '（命中多篇）' : ''}`);
+  };
+
+  for (const l of lessons) {
+    for (const d of l.digest ?? []) {
+      const m = /AIPM-Wiki（([^）]+)）/.exec(String(d.source ?? ''));
+      if (!m) continue;
+      if (/([0-9A-Za-z_\-./]+\.md)/.test(m[1])) citeMd(l.node_id, m[1], 'citation');
+      else citeTitle(l.node_id, m[1]);
+    }
+    // deep_read 的 what 里也会点篇目，一并查（同样只查归得到知识库的路径）
+    for (const dr of l.deep_read ?? []) {
+      if (String(dr.resource) !== 'archlizheng/AIPM-Wiki') continue;
+      citeMd(l.node_id, dr.what, 'citation');
+    }
+    // 正文散文里若出现知识库风格的路径，也必须真有这篇（这就是当初编造被放行的地方）
+    citeMd(l.node_id, JSON.stringify(l));
+  }
+  const uniq = (a) => [...new Set(a)];
+  const digestCount = lessons.reduce((s, l) => s + (l.digest ?? []).length, 0);
+  check('content', '出处里的知识库路径都真有这篇（防编造）', badMd.length === 0, badMd.length ? uniq(badMd).slice(0, 4).join('；') : '没有指向不存在文档的路径');
+  check('content', '出处里的知识库篇目名都能对上真实标题（防编造）', badTitle.length === 0, badTitle.length ? uniq(badTitle).slice(0, 4).join('；') : `${digestCount} 条出处全部可对上篇目`);
+
+  const badRepo = [];
+  for (const l of lessons) {
+    for (const dr of l.deep_read ?? []) {
+      const r = String(dr.resource ?? '');
+      if (r === 'archlizheng/AIPM-Wiki' || repos.has(r)) continue;
+      badRepo.push(`${l.node_id}: ${r}`);
+    }
+  }
+  const readCount = lessons.reduce((s, l) => s + (l.deep_read ?? []).length, 0);
+  check('content', 'deep_read 挂的仓库都已经入库（不是编的仓库名）', badRepo.length === 0, badRepo.length ? uniq(badRepo).slice(0, 4).join('；') : `${readCount} 条深读全部落在 ${repos.size} 个入库资源上`);
 }
 
 // ── 第 3 层：真实前端路径 ──────────────────────────────────────
@@ -271,6 +386,7 @@ function report() {
 layerState();
 await layerContent();
 await layerLearn();
+await layerProvenance();
 await layerWiki();
 await layerPage();
 process.exit(report() ? 0 : 1);
@@ -342,6 +458,21 @@ async function layerWiki() {
   const covered = db.prepare('SELECT COUNT(DISTINCT node_id) AS c FROM node_wiki').get().c;
   check('wiki', '节点挂载 ≥100 条', links >= 100, `node_wiki=${links}`);
   check('wiki', '至少 30 个节点有原文可读', covered >= 30, `覆盖 ${covered} 个节点`);
+  // 2026-12-10 起必须 48/48：补齐上游 18 篇之前有 3 个节点在站内读不到任何原文
+  // （a-agent-build / e-practice / f-prioritization），「站内读完」这条硬规则在它们身上是破的
+  const noDoc = db
+    .prepare('SELECT n.id FROM nodes n LEFT JOIN node_wiki w ON w.node_id = n.id GROUP BY n.id HAVING COUNT(w.doc_id) = 0')
+    .all()
+    .map((r) => r.id);
+  check('wiki', '每个节点都至少有一篇站内可读的原文', noDoc.length === 0, noDoc.length ? `缺 ${noDoc.length} 个：${noDoc.join('、')}` : `全部 ${covered}/${NODES.length} 个节点都有`);
+
+  // 映射表与库不许脱钩：映射里写的 path 必须真有那一行（写了不存在的篇目 = 挂了个空链接）
+  const mapMod = await import('../apps/api/seed/wiki-map.mjs');
+  const known = new Set(db.prepare('SELECT path FROM wiki_docs').all().map((r) => r.path));
+  const ghost = Object.keys(mapMod.WIKI_NODE_MAP ?? {}).filter((p) => !known.has(p));
+  const noNote = [...known].filter((p) => !(p in (mapMod.WIKI_MAP_NOTES ?? {})));
+  check('wiki', 'wiki-map 的 path 都对应库里的真篇目', ghost.length === 0, ghost.length ? `${ghost.length} 个：${ghost.slice(0, 3).join('、')}` : `${known.size} 个 path 全部对得上`);
+  check('wiki', '每篇原文都有映射说明（没有悄悄入库的黑户）', noNote.length === 0, noNote.length ? `${noNote.length} 篇没写说明：${noNote.slice(0, 3).join('、')}` : `${known.size} 篇全有说明`);
   const busiest = db.prepare('SELECT node_id FROM node_wiki GROUP BY node_id ORDER BY COUNT(*) DESC LIMIT 1').get();
   if (busiest) {
     const node = await get('/api/node/' + encodeURIComponent(busiest.node_id));

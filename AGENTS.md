@@ -87,3 +87,6 @@
   - 本站只能是个人非商业用途；若要对外分发，含这些正文的衍生部分也必须以 CC BY-NC-SA 4.0 提供并署名
   - `wiki_docs.source_url` 是**内容出处**，`resources.url` 是**学习资源**，两者不得混为一谈
   - 正文只在导入期渲染成 HTML 落库（`scripts/import-wiki.mjs`），运行时不解析 Markdown；节点归属是编辑决策，改映射走 `apps/api/seed/wiki-map.mjs` + `scripts/link-wiki.mjs`，运行时不改
+  - **库容是 215 篇，且必须与上游对齐**（2026-12-10）：本地快照 `.run/ref-aipm-map/data/vendor/wiki.json` 原先只有 197 篇，是从第三方镜像打包数据里带的**子集**，上游 `archlizheng/AIPM-Wiki` 实为 215 篇。跑 `node scripts/sync-wiki.mjs` 体检缺哪几篇，`--write` 补齐后必须再跑 `scripts/import-wiki.mjs`，并回到 `wiki-map.mjs` 给新篇目补映射与说明（`link-wiki.mjs` 会重建 `node_wiki`）
+  - **课程里的引用必须在站内读得到**（2026-12-10，事故后立的规矩）：`digest`/`deep_read` 指责某篇原文时，那篇必须真在 `wiki_docs` 里；挂一篇本站没有、用户点不进去的文档，等于把学习推回外链，违反「节点页是老师」。验收脚本 `layerProvenance()` 盯着这条：引用里的 `.md` 路径要能对上 `wiki_docs.path`，按篇目名引用的要能唯一命中 `wiki_docs.title`，`deep_read` 挂的仓库要在 `resources.full_name` 里
+  - **查引用真假要问上游，不能只问本地那面镜子**：当初 `f-problem-framing` 引用 `docs/02-pm-skills/prd-and-design/ai-demand-discovery.md`，在本地 197 篇里搜不到，被误判成「编造引用」并把整份课改掉了；实际上游 200 OK，那是真文档，是**本地快照不全**。正确动作是补齐快照，不是改引用。凡「引用对不上」的告警，先跑 `scripts/sync-wiki.mjs` 排除「镜子不全」，再谈编造

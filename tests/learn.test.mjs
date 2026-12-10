@@ -188,18 +188,38 @@ test('GET /api/node/:id 一次返回课、复述、复习卡三块', async () =>
   }
 });
 
-test('没有课的节点也能打开，lesson 为 null 而不是 404', async () => {
+test('课程缺失的节点也能打开，lesson 为 null 而不是 404', async () => {
+  // 曾经靠「找一个还没写课的节点」来验这条兜底路径。后三层 28 个节点补完之后
+  // 48/48 都有课了，那种节点在真实数据里不复存在——所以改成把某一课从库里摘掉，
+  // 直接验兜底路径本身，而不是让它随内容进度一起失效。
   const app = await boot();
   try {
-    const withLesson = new Set(loadLessons().lessons.map((l) => l.node_id));
-    const bare = NODES.find((n) => !withLesson.has(n.id));
-    assert.ok(bare, '所有节点都有课了，这条测试可以删掉');
-    const res = await app.get(`/api/node/${bare.id}`);
+    const id = loadLessons().lessons[0].node_id;
+    app.db.prepare('DELETE FROM node_lessons WHERE node_id = ?').run(id);
+    const res = await app.get(`/api/node/${id}`);
     assert.equal(res.status, 200);
     assert.equal(res.body.lesson, null);
   } finally {
     await app.close();
   }
+});
+
+test('全库每个节点都有课（节点页是老师，不是跳板）', () => {
+  // 后三层曾有 28 个节点只有资源清单、没有正文，点进去是外链集合。
+  // 这条把它钉成回归线：以后新增节点忘了写课，测试会点名。
+  const { lessons, skipped } = loadLessons();
+  assert.deepEqual(skipped, [], '有课程文件不合格');
+  const taught = new Set(lessons.map((l) => l.node_id));
+  const missing = NODES.filter((n) => !taught.has(n.id)).map((n) => n.id);
+  assert.deepEqual(missing, [], `这些节点还没有课：${missing.join('、')}`);
+});
+
+test('每份课都带至少 1 道 apply/analyze 级题目', () => {
+  // 只到「记住」层的题不算达标（AGENTS.md 硬规则）。
+  const thin = loadLessons().lessons
+    .filter((l) => !l.questions.some((q) => q.level === 'apply' || q.level === 'analyze'))
+    .map((l) => l.node_id);
+  assert.deepEqual(thin, [], `这些课只有背诵题：${thin.join('、')}`);
 });
 
 test('POST /api/review 打分后，队列与节点页都能看到新状态', async () => {
