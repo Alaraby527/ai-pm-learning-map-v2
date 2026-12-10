@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../apps/api/db.mjs';
 import { loadLessons } from '../apps/api/seed/lessons.mjs';
+import { validateWeeksPayload } from '../packages/contracts/index.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:4317';
 const DB_PATH = fileURLToPath(new URL('../data/app.db', import.meta.url));
@@ -213,6 +214,27 @@ async function layerPage() {
     const api = await get('/api/review?limit=3');
     check('page', '首页复习队列显示到期张数', shown === api.body.counts.due_today && shown > 0, `html=${m ? m[1].trim() : '未找到'} api=${api.body.counts.due_today}`);
     check('page', '首页复习队列渲染出前三张卡', (homeDom.match(/node\.html\?id=/g) ?? []).length >= api.body.items.length && api.body.items.length > 0, `items=${api.body.items.length}`);
+  }
+
+  // 首页推进表：周表必须和日计划是同一件事的两种刻度，而且和复习队列分区共存（不合并）
+  const weeks = await get('/api/plan/weeks?daysPerWeek=5&targetWeeks=12&track=career');
+  const plan = await get('/api/plan?track=career');
+  check('page', '/api/plan/weeks 通过契约校验', weeks.status === 200 && validateWeeksPayload(weeks.body).length === 0, JSON.stringify(validateWeeksPayload(weeks.body ?? {}).slice(0, 2)));
+  check(
+    'page',
+    '周表与日计划是同一批节点、同一批学习日',
+    weeks.body.nodeCount === plan.body.nodeCount && weeks.body.totalDays === plan.body.totalDays && weeks.body.totalWeeks === Math.ceil(plan.body.totalDays / 5),
+    `节点 ${weeks.body.nodeCount}/${plan.body.nodeCount} 学习日 ${weeks.body.totalDays}/${plan.body.totalDays} 周 ${weeks.body.totalWeeks}`
+  );
+  if (!homeDom) {
+    skipped += 1;
+    results.push({ layer: 'page', name: '首页推进表渲染出周条目', skipped: true, detail: '本机没有可用无头浏览器' });
+  } else {
+    const weekRows = (homeDom.match(/data-week="\d+"/g) ?? []).length;
+    check('page', '首页推进表渲染出周条目 == API 周数', weekRows === weeks.body.totalWeeks, `html=${weekRows} api=${weeks.body.totalWeeks}`);
+    check('page', '首页推进表标出了当前周', /data-week="\d+" open/.test(homeDom) && homeDom.includes('进行中'), '');
+    check('page', '推进表与复习队列是两块独立区域', homeDom.includes('id="weeks-block"') && homeDom.includes('id="due-block"'), '');
+    check('page', '首页没有把 undefined/NaN 渲染给用户', !homeDom.includes('undefined') && !homeDom.includes('NaN'), '');
   }
 
   for (const path of ['/plan.html', '/node.html?id=a-rag', '/candidates.html', '/contracts.js', '/style.css']) {

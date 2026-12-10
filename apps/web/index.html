@@ -86,6 +86,32 @@
     <div id="stale-list" class="mt-3"><p class="flex items-center gap-2 py-2 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在读取…</p></div>
   </section>
 
+  <!-- 往前看：这一周该推进到哪。和下面的复习队列是两条轴，刻意分成两块，不合并成一个「今日任务」 -->
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="weeks-block">
+    <div class="flex flex-wrap items-center gap-3">
+      <h2 class="text-base font-extrabold">学习推进表</h2>
+      <p class="text-xs text-muted" id="weeks-summary">正在按你能投入的时间排…</p>
+      <label class="ml-auto flex items-center gap-1.5 text-xs font-bold">
+        每周学
+        <select class="border-2 border-ink bg-white px-1.5 py-1 text-xs font-bold" id="days-per-week">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+          <option value="5" selected>5</option>
+          <option value="6">6</option>
+          <option value="7">7</option>
+        </select>
+        天
+      </label>
+    </div>
+    <p class="mt-2 border-2 border-hair bg-paper-2 px-3 py-2 text-sm text-ink-soft" id="weeks-pace">…</p>
+    <div class="mt-3 flex flex-col gap-2" id="weeks-list">
+      <p class="flex items-center gap-2 py-2 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在排周表…</p>
+    </div>
+  </section>
+
+  <!-- 往回看：学过的东西什么时候该回炉。跨节点混排，不按层也不按顺序 -->
   <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="due-block">
     <div class="flex flex-wrap items-baseline gap-3">
       <h2 class="text-base font-extrabold">今天该复习 <span class="border-2 border-ink bg-accent px-1.5 text-sm font-bold tabular-nums" id="due-count">…</span> 个</h2>

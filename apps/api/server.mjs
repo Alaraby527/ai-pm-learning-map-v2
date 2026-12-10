@@ -13,7 +13,7 @@ import {
   getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr,
   searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows,
 } from './db.mjs';
-import { buildPlan } from './plan.mjs';
+import { buildPlan, buildWeeks } from './plan.mjs';
 import { makeClient } from './github.mjs';
 import { runMetadataSync, runDiscovery, needsSync } from './sync.mjs';
 import { isStatus, isTrack, TRACK_MAX_ORDINAL } from '../../packages/contracts/index.mjs';
@@ -177,6 +177,23 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       if (!isTrack(track)) return json(res, 400, { error: `未知视图：${track}` });
       try {
         return json(res, 200, buildPlan(db, { hours, track }));
+      } catch (err) {
+        return json(res, 400, { error: err.message });
+      }
+    }
+
+    // 12 周推进表：和 /api/plan 共用同一份拓扑顺序，只是把「天」换成「周」的刻度。
+    if (pathname === '/api/plan/weeks' && req.method === 'GET') {
+      const hours = Number(searchParams.get('hours') ?? 1.5);
+      const daysPerWeek = Number(searchParams.get('daysPerWeek') ?? 5);
+      const targetWeeks = Number(searchParams.get('targetWeeks') ?? 12);
+      const track = searchParams.get('track') ?? 'career';
+      const startRaw = searchParams.get('start');
+      const start = startRaw ? new Date(startRaw) : null;
+      if (!isTrack(track)) return json(res, 400, { error: `未知视图：${track}` });
+      if (startRaw && Number.isNaN(start.getTime())) return json(res, 400, { error: `起始日期看不懂：${startRaw}（要 YYYY-MM-DD）` });
+      try {
+        return json(res, 200, buildWeeks(db, { hours, daysPerWeek, targetWeeks, track, start }));
       } catch (err) {
         return json(res, 400, { error: err.message });
       }

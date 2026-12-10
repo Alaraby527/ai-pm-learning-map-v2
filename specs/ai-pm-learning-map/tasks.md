@@ -96,3 +96,4 @@
 - [x] T61 融合 #3 导出产物：`scripts/export.mjs` → `docs/exports/{learning-map.md,curriculum.json,resources.csv,map.mmd}`，从 `data/app.db` 单向投影，不引入第二份真相源
 - [x] T62 原链接可达：课程「出处」与「深入阅读」都变成真链接（提交 4e2f6d1），资源表保留 star/推送时间/可能过时
 - [x] T66 用户裁决（2026-12-10）：① AIPM-Wiki 197 篇全文入库，接受 CC BY-NC-SA 4.0 的署名/非商用/同协议约束；② 12 周推进表与复习队列**并存**，首页分区显示、不合并成一个「今日任务」列表
+- [x] T68 12 周推进表：`buildWeeks()`（从日计划派生，周数算出来不写死）+ `/api/plan/weeks` + 首页 `#weeks-block`，与复习队列分区显示。交付：9 周 / 41 个学习日（每周 5 天 × 每天 1.5 小时），pace 告诉你 12 周收工需每天 46 分钟

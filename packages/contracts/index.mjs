@@ -168,3 +168,45 @@ export function validatePlanPayload(payload) {
   });
   return errors;
 }
+
+/**
+ * 给「12 周推进表」做结构校验。
+ * 重点和 validatePlanPayload 一样抓顺序错误，另外多抓一件：同一周里不能重复出现同一个节点
+ * （重复出现会让「本周 N 个节点」和实际学习量对不上）。
+ */
+export function validateWeeksPayload(payload) {
+  const errors = [];
+  if (!Array.isArray(payload?.weeks)) return ['weeks 必须是数组'];
+  if (!(payload.capacityPerWeek > 0)) errors.push('capacityPerWeek 必须为正');
+  if (!(payload.daysPerWeek >= 1 && payload.daysPerWeek <= 7)) errors.push(`daysPerWeek 非法：${payload.daysPerWeek}`);
+
+  const seen = new Set();
+  payload.weeks.forEach((w, i) => {
+    if (w.week !== i + 1) errors.push(`第 ${i} 个元素的周次应为 ${i + 1}，实际 ${w.week}`);
+    if (!(w.totalMinutes <= payload.capacityPerWeek)) {
+      // 唯一合法的超容量理由：这一周里本来就有节点单个体量超过「一天」的容量。
+      // 按天分装的规则是「装不下且当天已空 → 独占一天」，所以那种天只有一个节点，周被它顶破是必然的。
+      const only = w.nodes?.length === 1;
+      const hasOversizedNode = (w.nodes ?? []).some((n) => n.est_minutes > payload.capacityPerDay);
+      if (!only && !hasOversizedNode) errors.push(`第 ${w.week} 周超容量：${w.totalMinutes} > ${payload.capacityPerWeek}`);
+    }
+    const local = new Set();
+    for (const n of w.nodes ?? []) {
+      if (local.has(n.id)) errors.push(`第 ${w.week} 周重复出现节点 ${n.id}`);
+      local.add(n.id);
+      if (seen.has(n.id)) errors.push(`节点 ${n.id} 在第 ${w.week} 周重复出现（前面已经排过）`);
+      if (!(n.est_minutes > 0)) errors.push(`节点 ${n.id} 的 est_minutes 必须为正`);
+      seen.add(n.id);
+    }
+    const sum = (w.nodes ?? []).reduce((s, n) => s + n.est_minutes, 0);
+    if (sum !== w.totalMinutes) errors.push(`第 ${w.week} 周的 totalMinutes ${w.totalMinutes} 与节点之和 ${sum} 不符`);
+  });
+
+  if (payload.totalWeeks !== payload.weeks.length) {
+    errors.push(`totalWeeks ${payload.totalWeeks} 与 weeks 长度 ${payload.weeks.length} 不符`);
+  }
+  if (seen.size !== payload.nodeCount) {
+    errors.push(`排进周表的节点数 ${seen.size} 与 nodeCount ${payload.nodeCount} 不符`);
+  }
+  return errors;
+}

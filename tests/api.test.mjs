@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createApp } from '../apps/api/server.mjs';
 import { getStats, countRows } from '../apps/api/db.mjs';
-import { validateMapPayload, validatePlanPayload } from '../packages/contracts/index.mjs';
+import { validateMapPayload, validatePlanPayload, validateWeeksPayload } from '../packages/contracts/index.mjs';
 
 /** 起一个内存数据库的服务，端口让系统分配。 */
 async function boot() {
@@ -311,4 +311,39 @@ test('启动自动同步进行中，手动触发同一类型返回 409，不会�
   const runs = (await (await fetch(base + '/api/sync')).json()).runs.filter((r) => r.kind === 'metadata');
   assert.equal(runs.length, 1, '同一类型只应有一轮同步记录');
   assert.ok(repoCalls > 0);
+});
+
+test('GET /api/plan/weeks 通过契约校验，且周数与日计划对得上', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const w = await app.get('/api/plan/weeks?daysPerWeek=5&targetWeeks=12&track=career');
+  const p = await app.get('/api/plan?track=career');
+  assert.equal(w.status, 200);
+  assert.deepEqual(validateWeeksPayload(w.body), []);
+  assert.equal(w.body.nodeCount, p.body.nodeCount, '周表与日计划覆盖的节点数必须一致');
+  assert.equal(w.body.totalDays, p.body.totalDays, '周表的学习日必须等于日计划的天数');
+  assert.equal(w.body.totalWeeks, Math.ceil(p.body.totalDays / 5));
+});
+
+test('GET /api/plan/weeks：每周天数越多周数越少', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const a = await app.get('/api/plan/weeks?daysPerWeek=2&track=career');
+  const b = await app.get('/api/plan/weeks?daysPerWeek=7&track=career');
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.ok(b.body.totalWeeks < a.body.totalWeeks, `${b.body.totalWeeks} 应小于 ${a.body.totalWeeks}`);
+});
+
+test('GET /api/plan/weeks 非法参数返回 400 而不是 500', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  for (const q of ['daysPerWeek=0', 'daysPerWeek=9', 'targetWeeks=0', 'track=nope']) {
+    const { status, body } = await app.get(`/api/plan/weeks?${q}`);
+    assert.equal(status, 400, `${q} 应该 400，实际 ${status}`);
+    assert.ok(body.error, `${q} 应该带 error 说明`);
+  }
+  const bad = await app.get('/api/plan/weeks?start=不是日期');
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /起始日期/);
 });

@@ -110,13 +110,11 @@ function packSequential(ordered, capacity) {
 }
 
 /**
- * 生成计划。返回结构见 packages/contracts 的 validatePlanPayload。
+ * 取出某个视图（层 ≤ maxOrdinal 的必学节点）的拓扑顺序与依赖表。
+ * `buildPlan`（按天）和 `buildWeeks`（按周）都从这里取数 —— 两张表共用同一个顺序，
+ * 所以「12 周表」和「每日计划」在结构上不可能互相矛盾。
  */
-export function buildPlan(db, { hours = 1.5, track = 'career', now = new Date() } = {}) {
-  const maxOrdinal = TRACK_MAX_ORDINAL[track];
-  if (!maxOrdinal) throw new Error(`未知视图：${track}`);
-  const capacity = capacityMinutes(hours);
-
+function coreOrder(db, maxOrdinal) {
   const nodes = db
     .prepare(
       `SELECT n.id, n.layer_id, n.title, n.est_minutes, n.depth, n.track
@@ -141,6 +139,18 @@ export function buildPlan(db, { hours = 1.5, track = 'career', now = new Date() 
     [...allPrereqs.entries()].map(([id, ps]) => [id, ps.filter((p) => inPlan.has(p))])
   );
 
+  return { ordered, prereqMap, allPrereqs };
+}
+
+/**
+ * 生成计划。返回结构见 packages/contracts 的 validatePlanPayload。
+ */
+export function buildPlan(db, { hours = 1.5, track = 'career', now = new Date() } = {}) {
+  const maxOrdinal = TRACK_MAX_ORDINAL[track];
+  if (!maxOrdinal) throw new Error(`未知视图：${track}`);
+  const capacity = capacityMinutes(hours);
+
+  const { ordered, prereqMap, allPrereqs } = coreOrder(db, maxOrdinal);
   const days = packDays(ordered, capacity, prereqMap);
 
   const satisfied = new Set();
@@ -182,5 +192,151 @@ export function buildPlan(db, { hours = 1.5, track = 'career', now = new Date() 
     nodeCount: ordered.length,
     doneCount: ordered.filter((n) => completed.has(n.id)).length,
     days: shaped,
+  };
+}
+
+/** 取某个日期所在周的周一（本地时区），并归零到 00:00。 */
+function mondayOf(date) {
+  const d = new Date(date);
+  const offset = (d.getDay() + 6) % 7; // 周一 = 0
+  d.setDate(d.getDate() - offset);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+function addDays(date, n) {
+  const d = new Date(date);
+  d.setDate(d.getDate() + n);
+  return d;
+}
+
+function ymd(date) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+
+/**
+ * 12 周推进表。
+ *
+ * 做法：先用 `buildPlan` 那套按天分装（每天 = `hours` 小时），再把**相邻的 `daysPerWeek` 天并成一周**。
+ * 这样周表不是「另算一遍」，而是日计划换一个刻度看 —— 节点集合、先后顺序、每周边界都重合，
+ * 所以两张表不可能互相矛盾。周数因此是算出来的：`ceil(总天数 / 每周天数)`，不是写死的 12。
+ *
+ * 「12 周」在这里的身份是**目标**，不是事实：pace 会告诉你按目标周数收工需要每天学多久。
+ */
+export function buildWeeks(
+  db,
+  { hours = 1.5, daysPerWeek = 5, track = 'career', targetWeeks = 12, start = null, now = new Date() } = {}
+) {
+  const maxOrdinal = TRACK_MAX_ORDINAL[track];
+  if (!maxOrdinal) throw new Error(`未知视图：${track}`);
+
+  const perWeek = Math.round(Number(daysPerWeek));
+  if (!Number.isFinite(perWeek) || perWeek < 1 || perWeek > 7) {
+    throw new Error(`每周学习天数要在 1–7 之间，收到 "${daysPerWeek}"`);
+  }
+  const target = Math.round(Number(targetWeeks));
+  if (!Number.isFinite(target) || target < 1 || target > 104) {
+    throw new Error(`目标周数要在 1–104 之间，收到 "${targetWeeks}"`);
+  }
+
+  const capacityPerDay = capacityMinutes(hours);
+  const capacityPerWeek = capacityPerDay * perWeek;
+
+  const { ordered, prereqMap } = coreOrder(db, maxOrdinal);
+  const days = packDays(ordered, capacityPerDay, prereqMap);
+
+  const layers = db.prepare('SELECT id, title, ordinal, exit_artifact FROM layers').all();
+  const layerById = new Map(layers.map((l) => [l.id, l]));
+
+  // 每一层在本视图里共几个节点 —— 用来判断某一周是否「收掉了一层」。
+  const layerTotal = new Map();
+  for (const n of ordered) layerTotal.set(n.layer_id, (layerTotal.get(n.layer_id) ?? 0) + 1);
+
+  const done = new Set(db.prepare("SELECT node_id FROM progress WHERE status='done'").all().map((r) => r.node_id));
+  const firstOpen = ordered.findIndex((n) => !done.has(n.id));
+  const firstOpenId = firstOpen === -1 ? null : ordered[firstOpen].id;
+
+  const startMonday = mondayOf(start ?? now);
+  const seenByLayer = new Map();
+  let currentAssigned = false;
+
+  const weeks = [];
+  for (let i = 0; i < days.length; i += perWeek) {
+    const chunk = days.slice(i, i + perWeek);
+    const weekNo = weeks.length + 1;
+
+    const nodes = chunk.flatMap((d) =>
+      d.nodes.map((n) => {
+        seenByLayer.set(n.layer_id, (seenByLayer.get(n.layer_id) ?? 0) + 1);
+        return {
+          id: n.id,
+          title: n.title,
+          est_minutes: n.est_minutes,
+          layer_id: n.layer_id,
+          layer_title: layerById.get(n.layer_id)?.title ?? n.layer_id,
+        };
+      })
+    );
+    const totalMinutes = chunk.reduce((s, d) => s + d.totalMinutes, 0);
+
+    // 这一周把哪些层收尾了？收尾的层，它的「出口产物」就是本周的产出。
+    const closedLayers = [...seenByLayer.entries()]
+      .filter(([id, seen]) => seen === layerTotal.get(id))
+      .filter(([id]) => nodes.some((n) => n.layer_id === id))
+      .map(([id]) => layerById.get(id))
+      .filter(Boolean);
+
+    const allDone = nodes.every((n) => done.has(n.id));
+    const holdsOpen = !allDone && !currentAssigned && firstOpenId !== null && nodes.some((n) => n.id === firstOpenId);
+    if (holdsOpen) currentAssigned = true;
+
+    const layerIds = [...new Set(nodes.map((n) => n.layer_id))];
+    weeks.push({
+      week: weekNo,
+      label: `第 ${weekNo} 周`,
+      start: ymd(addDays(startMonday, weeks.length * 7)),
+      end: ymd(addDays(startMonday, weeks.length * 7 + 6)),
+      days: chunk.map((d) => d.day),
+      nodeCount: nodes.length,
+      totalMinutes,
+      layerIds,
+      layerTitles: layerIds.map((id) => layerById.get(id)?.title ?? id),
+      nodes,
+      closedLayers: closedLayers.map((l) => ({ id: l.id, title: l.title, exit_artifact: l.exit_artifact })),
+      milestone: closedLayers.map((l) => l.exit_artifact).filter(Boolean).join('；'),
+      status: allDone ? 'done' : holdsOpen ? 'current' : 'todo',
+    });
+  }
+
+  const totalMinutes = ordered.reduce((s, n) => s + n.est_minutes, 0);
+  const minutesPerWeekForTarget = Math.ceil(totalMinutes / target);
+  const minutesPerDayForTarget = Math.ceil(minutesPerWeekForTarget / perWeek);
+  const hoursPerDayForTarget = Math.round((minutesPerDayForTarget / 60) * 4) / 4;
+
+  return {
+    track,
+    hours: Number(hours),
+    daysPerWeek: perWeek,
+    targetWeeks: target,
+    capacityPerDay,
+    capacityPerWeek,
+    totalMinutes,
+    totalDays: days.length,
+    nodeCount: ordered.length,
+    doneCount: ordered.filter((n) => done.has(n.id)).length,
+    totalWeeks: weeks.length,
+    meetsTarget: weeks.length <= target,
+    currentWeek: weeks.find((w) => w.status === 'current')?.week ?? null,
+    pace: {
+      weeksAtCurrentPace: weeks.length,
+      minutesPerWeekForTarget,
+      minutesPerDayForTarget,
+      hoursPerDayForTarget,
+      // 想按目标周数收工，每天要比现在多学多久（负数代表现在提前就能完成）
+      deltaMinutesPerDay: minutesPerDayForTarget - capacityPerDay,
+    },
+    generatedAt: now.toISOString(),
+    weeks,
   };
 }

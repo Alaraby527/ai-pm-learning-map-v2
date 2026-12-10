@@ -190,6 +190,7 @@ async function setProgress(nodeId, status) {
     return;
   }
   await loadMap();
+  await reloadWeeks();
 }
 
 function bindEvents() {
@@ -205,6 +206,7 @@ function bindEvents() {
       history.replaceState(null, '', url);
       // 切视图失败不能变成 unhandled rejection，也不能把旧地图留在屏幕上装作成功。
       await reload();
+      await reloadWeeks();
     });
   });
 
@@ -221,6 +223,8 @@ function bindEvents() {
       console.error(err);
     });
   });
+
+  $('#days-per-week').addEventListener('change', reloadWeeks);
 
   $('#s-stale-btn').addEventListener('click', toggleStale);
   $('#stale-close').addEventListener('click', toggleStale);
@@ -257,6 +261,96 @@ function bindEvents() {
   });
 }
 
+/** 分钟 → 「1 小时 30 分」，用来把 pace 说成人话。 */
+function humanMinutes(mins) {
+  const m = Math.max(0, Math.round(mins));
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  if (!h) return `${rest} 分钟`;
+  return rest ? `${h} 小时 ${rest} 分` : `${h} 小时`;
+}
+
+/**
+ * 12 周推进表。
+ * 周数不是写死的：先按「每周几天 × 每天 1.5 小时」把节点装一遍，算出实际要几周，
+ * 再告诉你「想压到 12 周，每天得学多久」。写死 12 周就得倒过来编内容，那是在骗人。
+ */
+function renderWeeks(w) {
+  const pace = w.pace;
+  $('#weeks-summary').textContent = `目标 ${w.targetWeeks} 周 · 按每周 ${w.daysPerWeek} 天、每天${humanMinutes(w.capacityPerDay)}算，${w.totalDays} 个学习日走完，合计 ${w.totalWeeks} 周（${w.nodeCount} 个必学节点 / ${humanMinutes(w.totalMinutes)}）`;
+
+  const target = w.targetWeeks;
+  const delta = pace.deltaMinutesPerDay;
+  if (w.meetsTarget) {
+    $('#weeks-pace').textContent =
+      delta <= 0
+        ? `这个节奏 ${w.totalWeeks} 周就能走完，比 ${target} 周还宽裕——想刚好摊满 ${target} 周，每天只要${humanMinutes(pace.minutesPerDayForTarget)}（现在按${humanMinutes(w.capacityPerDay)}算）。`
+        : `这个节奏 ${w.totalWeeks} 周走完，正好卡在 ${target} 周以内。`;
+  } else {
+    $('#weeks-pace').textContent =
+      `这个节奏要 ${w.totalWeeks} 周，比 ${target} 周多 ${w.totalWeeks - target} 周。想 ${target} 周收工，每天得学${humanMinutes(pace.minutesPerDayForTarget)}（现在按${humanMinutes(w.capacityPerDay)}算）；或者把每周天数往上加。`;
+  }
+
+  const statusBadge = (s) =>
+    s === 'current'
+      ? '<span class="border-2 border-ink bg-accent px-1.5 text-[11px] font-bold whitespace-nowrap">进行中</span>'
+      : s === 'done'
+        ? '<span class="border border-hair px-1.5 text-[11px] font-bold text-muted whitespace-nowrap">已完成</span>'
+        : '';
+
+  $('#weeks-list').innerHTML = w.weeks
+    .map((k) => {
+      const nodes = k.nodes
+        .map(
+          (n) => `<a class="flex items-baseline gap-2 border-b border-hair py-1.5 last:border-b-0 hover:bg-paper-2" href="/node.html?id=${encodeURIComponent(n.id)}">
+            <span class="font-bold">${esc(n.title)}</span>
+            <span class="ml-auto shrink-0 text-[11px] text-muted tabular-nums">${humanMinutes(n.est_minutes)}</span>
+          </a>`
+        )
+        .join('');
+      const open = k.status === 'current' ? ' open' : '';
+      return `<details class="border-2 ${k.status === 'current' ? 'border-primary bg-paper-2' : 'border-ink bg-white'} shadow-hard-sm" data-week="${k.week}"${open}>
+        <summary class="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5">
+          <span class="text-sm font-extrabold whitespace-nowrap">${esc(k.label)}</span>
+          <span class="text-[11px] text-muted tabular-nums whitespace-nowrap">${esc(k.start.slice(5))} – ${esc(k.end.slice(5))}</span>
+          <span class="text-xs text-ink-soft">${esc(k.layerTitles.join(' · '))}</span>
+          <span class="ml-auto text-xs font-bold tabular-nums whitespace-nowrap">${k.nodeCount} 个节点 · ${humanMinutes(k.totalMinutes)}</span>
+          ${statusBadge(k.status)}
+        </summary>
+        <div class="border-t-2 ${k.status === 'current' ? 'border-primary' : 'border-ink'} px-3 py-2">
+          <div class="flex flex-col">${nodes}</div>
+          ${
+            k.milestone
+              ? `<p class="mt-2 border-2 border-hair bg-white px-2.5 py-2 text-xs text-ink-soft"><b class="font-extrabold">本周收尾的层 · 产出</b>：${esc(k.milestone)}</p>`
+              : `<p class="mt-2 text-xs text-muted">这一周不结束任何一层，继续往下推。</p>`
+          }
+        </div>
+      </details>`;
+    })
+    .join('');
+}
+
+/** 周表失败只影响这一块，不拖垮地图和复习队列。 */
+async function reloadWeeks() {
+  try {
+    await loadWeeks();
+  } catch (err) {
+    const box = $('#weeks-list');
+    if (box) box.innerHTML = `<p class="py-2 text-sm text-danger">${esc(err.message)}</p>`;
+    console.error(err);
+  }
+}
+
+async function loadWeeks() {
+  const days = Number($('#days-per-week').value) || 5;
+  const res = await fetch(`/api/plan/weeks?track=${encodeURIComponent(state.track)}&daysPerWeek=${days}&hours=1.5&targetWeeks=12`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error ?? `周表读取失败：HTTP ${res.status}`);
+  }
+  renderWeeks(await res.json());
+}
+
 /**
  * 今天的复习队列。跨节点混排（不按层也不按顺序），因为交错练习比重读一遍有效。
  * 这一块单独失败不影响地图 —— 学习闭环坏了，地图还得能看。
@@ -289,6 +383,7 @@ async function loadDue() {
     showError(err.message);
     console.error(err);
   }
+  await reloadWeeks();
   try {
     await loadDue();
   } catch (err) {
