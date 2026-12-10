@@ -35,6 +35,36 @@ export const TRACK_LABELS = Object.freeze({
   career: '面试与晋升',
 });
 
+/** 该视图「前一档」覆盖到第几层；0 表示这是最小的一档。界面用它算出「这一档新加了几个节点」。 */
+export const TRACK_PREV_MAX_ORDINAL = Object.freeze({
+  beginner: 0,
+  advanced: TRACK_MAX_ORDINAL.beginner,
+  career: TRACK_MAX_ORDINAL.advanced,
+});
+
+/**
+ * 三个视图是**套娃**，不是三选一：`advanced` 含 `beginner` 的全部节点，`career` 又含 `advanced` 的全部节点。
+ * 界面必须把这件事写出来。用户切到「面试与晋升」却看见「AI 产品经理到底在做什么」时，第一反应是分类错了；
+ * 实际是他选了范围最大的一档 —— 而页面从没说过这是范围而不是阶段，这是页面的失职，不是内容的问题。
+ */
+export const TRACK_SCOPE = Object.freeze({
+  beginner: Object.freeze({
+    button: '入门',
+    span: '前 2 层',
+    note: '只覆盖「PM 基本功 + AI 与 LLM 认知」两层。目标不是懂原理，是能听懂工程师在说什么。',
+  }),
+  advanced: Object.freeze({
+    button: '进阶',
+    span: '前 4 层',
+    note: '在入门两层之上加「AI 产品设计 + 评测与工程」。这一档决定你能不能把 demo 变成能上线的东西。',
+  }),
+  career: Object.freeze({
+    button: '面试与晋升',
+    span: '全 5 层',
+    note: '五层齐全，另加「落地与商业化」里的面试题库、作品集与 ROI 论证。面试前用这一档通盘复习。',
+  }),
+});
+
 export const STATUS_LABELS = Object.freeze({
   todo: '未开始',
   doing: '进行中',

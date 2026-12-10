@@ -1,4 +1,4 @@
-import { TRACK_LABELS, LAYER_IDS } from '/contracts.js';
+import { TRACK_SCOPE, LAYER_IDS } from '/contracts.js';
 import { validatePlanPayload } from '/contracts.js';
 
 const esc = (s) =>
@@ -27,7 +27,9 @@ function render(plan) {
       plan.totalDays > ceilDays
         ? ` 比「总时长 ÷ 每日时长」算出的 ${ceilDays} 天多 ${plan.totalDays - ceilDays} 天——节点是 40–90 分钟的整块、按依赖顺序不能拆开，有些天的容量装不满。`
         : '';
-    note.innerHTML = `共 ${plan.nodeCount} 个必学节点、${plan.totalMinutes} 分钟，按每天 ${(plan.capacity / 60).toFixed(1)} 小时切成 ${plan.totalDays} 天（${TRACK_LABELS[plan.track]}）。已完成 ${plan.doneCount} 个。${packNote}`;
+    // 带上层数范围：三档是套娃，光写「面试与晋升」会让人以为这里只排了面试相关的节点。
+    const scope = TRACK_SCOPE[plan.track];
+    note.innerHTML = `共 ${plan.nodeCount} 个必学节点、${plan.totalMinutes} 分钟，按每天 ${(plan.capacity / 60).toFixed(1)} 小时切成 ${plan.totalDays} 天（${scope ? `${scope.button} · ${scope.span}` : plan.track}）。已完成 ${plan.doneCount} 个。${packNote}`;
   }
 
   $('#plan').innerHTML = plan.days

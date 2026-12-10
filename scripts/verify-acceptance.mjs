@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, getUpstreamCheck } from '../apps/api/db.mjs';
 import { loadLessons } from '../apps/api/seed/lessons.mjs';
 import { NODES } from '../apps/api/seed/nodes.mjs';
-import { validateWeeksPayload } from '../packages/contracts/index.mjs';
+import { validateWeeksPayload, TRACKS, TRACK_SCOPE, TRACK_MAX_ORDINAL } from '../packages/contracts/index.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:4317';
 const DB_PATH = fileURLToPath(new URL('../data/app.db', import.meta.url));
@@ -471,10 +471,80 @@ await layer('state', layerState);
 await layer('content', layerContent);
 await layer('learn', layerLearn);
 await layer('provenance', layerProvenance);
+await layer('views', layerViews);
 await layer('wiki', layerWiki);
 await layer('fresh', layerFreshness);
 await layer('page', layerPage);
 process.exit(report() ? 0 : 1);
+
+
+/**
+ * 视图一组：三个视图是**套娃**，不是三选一。
+ *
+ * 2026-12-10 用户的反馈是「都进阶和晋升了，居然还有『AI 产品经理到底在做什么』」。
+ * 那句话指向的现象没错 —— 面试与晋升确实覆盖五层，f-role 本来就在里面；
+ * 错的是页面从没说过这三档是范围而不是阶段。所以这一组盯的不是「内容对不对」，
+ * 而是「页面有没有自己把这件事讲清楚」：按钮上写没写覆盖到第几层、
+ * 层头有没有分「本档新增 / 前面档已有」、那句算术算得对不对。
+ */
+async function layerViews() {
+  const maps = {};
+  for (const t of TRACKS) maps[t] = (await get(`/api/map?track=${t}`)).body;
+  const ids = (t) => new Set(maps[t].layers.flatMap((l) => l.nodes.map((n) => n.id)));
+  const b = ids('beginner');
+  const a = ids('advanced');
+  const c = ids('career');
+
+  check('views', '进阶完整包含入门（套娃，不是互斥）', [...b].every((x) => a.has(x)), `入门 ${b.size} / 进阶 ${a.size}`);
+  check('views', '面试与晋升完整包含进阶', [...a].every((x) => c.has(x)), `进阶 ${a.size} / 全部 ${c.size}`);
+  check('views', '三档节点数严格递增', b.size < a.size && a.size < c.size, `${b.size} < ${a.size} < ${c.size}`);
+  // 这条故意断言「用户看到的那一幕存在」：f-role 在三档都出现。
+  // 它不是 bug —— 是页面必须解释的事实。页面若不解释，下一个人还会再问一次。
+  check(
+    'views',
+    '「AI 产品经理到底在做什么」在三档都可见 —— 所以页面必须解释重叠',
+    b.has('f-role') && a.has('f-role') && c.has('f-role'),
+    'f-role 是用户举例的那个节点'
+  );
+
+  const home = browserDom('/?track=advanced');
+  if (!home) {
+    check('views', '地图页可渲染', false, '没有可用的无头浏览器');
+    return;
+  }
+  for (const t of TRACKS) {
+    const text = `${TRACK_SCOPE[t].button} · ${TRACK_SCOPE[t].span}`;
+    check('views', `按钮写明覆盖范围「${text}」`, home.includes(`>${text}</button>`), '');
+  }
+  const total = a.size;
+  const fresh = maps.advanced.layers
+    .filter((l) => l.ordinal > TRACK_MAX_ORDINAL.beginner)
+    .flatMap((l) => l.nodes).length;
+  check(
+    'views',
+    '首页给出「本档共 N 个 / 其中 M 个是本档新增」，且与 API 对账',
+    home.includes(`这一档共 <b>${total} 个节点</b>`) && home.includes(`<b>${fresh} 个</b>是本档新加的`),
+    `总 ${total} / 新增 ${fresh}`
+  );
+  check(
+    'views',
+    '层头分出「本档新增」与「前面档已有」',
+    home.includes('本档新增') && home.includes('前面档已有'),
+    ''
+  );
+  const carried = maps.advanced.layers.filter((l) => l.ordinal <= TRACK_MAX_ORDINAL.beginner).length;
+  check('views', '「前面档已有」标在入门那两层上', carried === 2, `${carried} 层被标为已有`);
+
+  const first = browserDom('/?track=beginner');
+  check('views', '最小的一档说明自己是「范围最小的一档」', Boolean(first && first.includes('这是范围最小的一档')), '');
+  const planDom = browserDom('/plan.html?track=advanced');
+  check(
+    'views',
+    '计划页也写清层数范围，不只写「进阶」',
+    Boolean(planDom && planDom.includes('进阶 · 前 4 层')),
+    ''
+  );
+}
 
 
 /**

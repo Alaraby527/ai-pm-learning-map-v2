@@ -109,6 +109,9 @@
   .tag.stale { @apply border-dashed border-danger bg-white text-danger; }
   .badge { @apply inline-block border-2 border-hair bg-white px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap text-ink-soft; }
   .badge-soft { @apply bg-paper-2; }
+  /* index.js 的「已完成」徽章一直在用 .badge-accent，但这个类从没定义过 —— 于是它一直白底白边，
+     和「必学」那个普通 badge 长得一模一样。补上，跟 .tag.done 的明黄保持一致。 */
+  .badge-accent { @apply border-ink bg-accent text-ink; }
   .badge-error, .rejected { @apply border-danger bg-white text-danger; }
   .badge-success, .accepted { @apply border-success bg-white text-success; }
   .badge-warning { @apply border-warn bg-warn-bg text-warn; }

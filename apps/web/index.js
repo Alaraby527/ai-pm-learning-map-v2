@@ -1,4 +1,11 @@
-import { TRACK_LABELS, STATUS_LABELS, STATUSES, TRACKS } from '/contracts.js';
+import {
+  TRACK_LABELS,
+  TRACK_SCOPE,
+  TRACK_PREV_MAX_ORDINAL,
+  STATUS_LABELS,
+  STATUSES,
+  TRACKS,
+} from '/contracts.js';
 
 // URL 里的 track 必须先过白名单。之前直接拿 URL 原值去请求，`?track=bogus` 会让 /api/map 返回 400，
 // 而载入失败时 bindEvents 根本不会执行 —— 整个页面卡死，连切换视图都点不动。
@@ -18,11 +25,9 @@ const $ = (sel) => document.querySelector(sel);
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-const TRACK_NOTES = {
-  beginner: '入门视图：只覆盖「PM 基本功 + AI 与 LLM 认知」两层。目标不是懂原理，是能听懂工程师在说什么。',
-  advanced: '进阶视图：加上「AI 产品设计 + 评测与工程」。这一层决定你能不能把一个 demo 变成能上线的东西。',
-  career: '面试与晋升视图：覆盖全部五层，含作品集与面试题。想先打基础可以切到「入门」。',
-};
+// 三个视图是套娃（进阶含入门、全部含进阶），文案统一从 contracts 取，
+// 免得首页说「只覆盖两层」而计划页说「四层」，同一件事两个说法。
+const trackScope = (t) => TRACK_SCOPE[t] ?? TRACK_SCOPE.career;
 
 function renderStats(stats, syncedAt) {
   $('#s-nodes').textContent = stats.nodeCount;
@@ -315,16 +320,32 @@ function nodeCard(n) {
 function render() {
   const { layers, stats, syncedAt } = state.map;
   renderStats(stats, syncedAt);
-  $('#track-note').textContent = TRACK_NOTES[state.track] ?? '';
+
+  const scope = trackScope(state.track);
+  const prevMax = TRACK_PREV_MAX_ORDINAL[state.track] ?? 0;
+  const shown = layers.flatMap((l) => l.nodes);
+  const fresh = layers.filter((l) => l.ordinal > prevMax).flatMap((l) => l.nodes).length;
+
+  $('#track-note').textContent = scope.note;
+  // 切到「进阶」会把入门那 20 个节点原样再列一遍。不把「哪些是这一档新加的」算给用户看，
+  // 他就会以为分类错了 —— 2026-12-10 那次反馈正是这么来的。
+  $('#track-scope').innerHTML =
+    prevMax === 0
+      ? `这是范围最小的一档：共 <b>${shown.length} 个节点</b>，全部是入门内容。`
+      : `这一档共 <b>${shown.length} 个节点</b>：<b>${fresh} 个</b>是本档新加的，另外 ${shown.length - fresh} 个在前面的档位里已经出现过。` +
+        `三个档位是套娃，后面的包含前面的，不是三选一。`;
 
   const html = layers
     .filter((l) => l.nodes.length > 0)
     .map(
       (l) => `
-      <section class="layer" data-layer="${esc(l.id)}">
+      <section class="layer" data-layer="${esc(l.id)}" data-fresh="${l.ordinal > prevMax ? 'new' : 'carried'}">
         <div class="layer-head">
           <span class="layer-ord">L${l.ordinal}</span>
           <h2>${esc(l.title)}</h2>
+          <span class="badge ${l.ordinal > prevMax ? 'badge-required' : 'badge-soft'} ml-auto">${
+            l.ordinal > prevMax ? '本档新增' : '前面档已有'
+          }</span>
         </div>
         <div class="layer-meta">
           <span><em>入口条件</em>· ${esc(l.entry_criteria)}</span>

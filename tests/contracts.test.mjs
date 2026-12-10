@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LAYER_IDS, DEPTHS, TRACKS, KINDS, ROLES, VERDICTS, SYNC_KINDS, STATUSES,
-  TRACK_MAX_ORDINAL, isStale, capacityMinutes, validateMapPayload, validatePlanPayload, assertEnum,
+  TRACK_MAX_ORDINAL, TRACK_PREV_MAX_ORDINAL, TRACK_SCOPE,
+  isStale, capacityMinutes, validateMapPayload, validatePlanPayload, assertEnum,
 } from '../packages/contracts/index.mjs';
 
 test('枚举取值与 AGENTS.md 锁定的一致', () => {
@@ -20,6 +21,43 @@ test('视图覆盖层级：入门 1-2 层，进阶 1-4 层，面试 1-5 层', ()
   assert.equal(TRACK_MAX_ORDINAL.beginner, 2);
   assert.equal(TRACK_MAX_ORDINAL.advanced, 4);
   assert.equal(TRACK_MAX_ORDINAL.career, 5);
+});
+
+test('三个视图是套娃：每档都完整包含前一档，不存在「切到进阶就丢掉入门」', () => {
+  // 上面那条锁的是数字，这条锁的是**关系**。有人把 career 改成 3、advanced 改成 2 时，
+  // 数字断言会全红；但如果只改 TRACK_PREV_MAX_ORDINAL，套娃关系就断了，
+  // 界面会算出错误的「本档新增 N 个」，而数字断言照样全绿。
+  assert.ok(TRACK_MAX_ORDINAL.beginner < TRACK_MAX_ORDINAL.advanced);
+  assert.ok(TRACK_MAX_ORDINAL.advanced < TRACK_MAX_ORDINAL.career);
+  assert.equal(TRACK_PREV_MAX_ORDINAL.beginner, 0, '最小的一档前面没有档位');
+  assert.equal(TRACK_PREV_MAX_ORDINAL.advanced, TRACK_MAX_ORDINAL.beginner);
+  assert.equal(TRACK_PREV_MAX_ORDINAL.career, TRACK_MAX_ORDINAL.advanced);
+});
+
+test('每个视图都有按钮文案与说明，且按钮文案点明了覆盖到第几层', () => {
+  for (const t of TRACKS) {
+    const scope = TRACK_SCOPE[t];
+    assert.ok(scope, `缺少 ${t} 的 TRACK_SCOPE`);
+    for (const key of ['button', 'span', 'note']) {
+      assert.ok(scope[key] && scope[key].length > 0, `${t}.${key} 不能为空`);
+    }
+    // 「前 2 层 / 前 4 层 / 全 5 层」这几个字是这次反馈的修复本体：
+    // 少了它，用户切到「面试与晋升」看见「AI 产品经理到底在做什么」就会以为分类错了。
+    assert.match(scope.span, /^(前 \d+ 层|全 \d+ 层)$/, `${t}.span 必须是「前 N 层」或「全 N 层」`);
+  }
+});
+
+test('地图页与计划页的按钮文字和 TRACK_SCOPE 一致', async () => {
+  // 文案散在两个 html 里，靠这条钉住；改 contracts 忘了改 html 会在这里红，而不是等用户发现。
+  const { readFile } = await import('node:fs/promises');
+  for (const file of ['index.html', 'plan.html']) {
+    const html = await readFile(new URL(`../apps/web/${file}`, import.meta.url), 'utf8');
+    for (const t of TRACKS) {
+      const text = `${TRACK_SCOPE[t].button} · ${TRACK_SCOPE[t].span}`;
+      assert.ok(html.includes(`>${text}</button>`), `${file} 里 ${t} 的按钮应写着「${text}」`);
+      assert.ok(html.includes(`data-track="${t}"`), `${file} 里缺 ${t} 的按钮`);
+    }
+  }
 });
 
 test('isStale：归档一律算过时', () => {
