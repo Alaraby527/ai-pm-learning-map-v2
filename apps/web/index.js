@@ -1,17 +1,17 @@
 import {
-  TRACK_LABELS,
-  TRACK_SCOPE,
-  TRACK_PREV_MAX_ORDINAL,
+  VIEWS,
+  VIEW_DEFAULT,
+  VIEW_SCOPE,
   STATUS_LABELS,
   STATUSES,
-  TRACKS,
 } from '/contracts.js';
 
-// URL 里的 track 必须先过白名单。之前直接拿 URL 原值去请求，`?track=bogus` 会让 /api/map 返回 400，
+// URL 里的 view 必须先过白名单。之前直接拿 URL 原值去请求，`?view=bogus` 会让 /api/map 返回 400，
 // 而载入失败时 bindEvents 根本不会执行 —— 整个页面卡死，连切换视图都点不动。
-const requestedTrack = new URLSearchParams(location.search).get('track');
+const params = new URLSearchParams(location.search);
+const requestedView = params.get('view') ?? params.get('track');
 const state = {
-  track: TRACKS.includes(requestedTrack) ? requestedTrack : 'career',
+  view: VIEWS.includes(requestedView) ? requestedView : VIEW_DEFAULT,
   map: null,
   syncing: false,
   staleOpen: false,
@@ -25,9 +25,9 @@ const $ = (sel) => document.querySelector(sel);
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-// 三个视图是套娃（进阶含入门、全部含进阶），文案统一从 contracts 取，
-// 免得首页说「只覆盖两层」而计划页说「四层」，同一件事两个说法。
-const trackScope = (t) => TRACK_SCOPE[t] ?? TRACK_SCOPE.career;
+// 四个视图三档互斥 + 一个全图，文案统一从 contracts 取，
+// 免得首页说「第 1–2 层」而计划页说「前 2 层」，同一件事两个说法。
+const viewScope = (v) => VIEW_SCOPE[v] ?? VIEW_SCOPE[VIEW_DEFAULT];
 
 function renderStats(stats, syncedAt) {
   $('#s-nodes').textContent = stats.nodeCount;
@@ -321,31 +321,28 @@ function render() {
   const { layers, stats, syncedAt } = state.map;
   renderStats(stats, syncedAt);
 
-  const scope = trackScope(state.track);
-  const prevMax = TRACK_PREV_MAX_ORDINAL[state.track] ?? 0;
+  const scope = viewScope(state.view);
   const shown = layers.flatMap((l) => l.nodes);
-  const fresh = layers.filter((l) => l.ordinal > prevMax).flatMap((l) => l.nodes).length;
+  const range = layers.length ? `${layers[0].ordinal}–${layers[layers.length - 1].ordinal}` : '—';
 
   $('#track-note').textContent = scope.note;
-  // 切到「进阶」会把入门那 20 个节点原样再列一遍。不把「哪些是这一档新加的」算给用户看，
-  // 他就会以为分类错了 —— 2026-12-10 那次反馈正是这么来的。
+  // 三档互斥：一档就是这一档该学的东西，不存在「哪些是这一档新加的」这个问题了。
+  // 全图除外 —— 它明确是三档的并集，得说出来。
   $('#track-scope').innerHTML =
-    prevMax === 0
-      ? `这是范围最小的一档：共 <b>${shown.length} 个节点</b>，全部是入门内容。`
-      : `这一档共 <b>${shown.length} 个节点</b>：<b>${fresh} 个</b>是本档新加的，另外 ${shown.length - fresh} 个在前面的档位里已经出现过。` +
-        `三个档位是套娃，后面的包含前面的，不是三选一。`;
+    state.view === 'all'
+      ? `全图：<b>${shown.length} 个节点</b>，横跨第 ${range} 层。它是入门、进阶、面试与晋升三档拼起来的，` +
+        `内容一个字都不重复，每个节点只属于一档。`
+      : `${scope.button}视图：<b>${shown.length} 个节点</b>，只含第 ${range} 层。` +
+        `三档互不相交，同一个节点不会出现在两个档里。`;
 
   const html = layers
     .filter((l) => l.nodes.length > 0)
     .map(
       (l) => `
-      <section class="layer" data-layer="${esc(l.id)}" data-fresh="${l.ordinal > prevMax ? 'new' : 'carried'}">
+      <section class="layer" data-layer="${esc(l.id)}">
         <div class="layer-head">
           <span class="layer-ord">L${l.ordinal}</span>
           <h2>${esc(l.title)}</h2>
-          <span class="badge ${l.ordinal > prevMax ? 'badge-required' : 'badge-soft'} ml-auto">${
-            l.ordinal > prevMax ? '本档新增' : '前面档已有'
-          }</span>
         </div>
         <div class="layer-meta">
           <span><em>入口条件</em>· ${esc(l.entry_criteria)}</span>
@@ -360,7 +357,7 @@ function render() {
 }
 
 async function loadMap() {
-  const res = await fetch(`/api/map?track=${encodeURIComponent(state.track)}`);
+  const res = await fetch(`/api/map?view=${encodeURIComponent(state.view)}`);
   if (!res.ok) throw new Error(`加载失败：HTTP ${res.status}`);
   state.map = await res.json();
   render();
@@ -400,15 +397,15 @@ async function setProgress(nodeId, status) {
 }
 
 function bindEvents() {
-  document.querySelectorAll('[data-track]').forEach((btn) => {
-    btn.setAttribute('aria-pressed', String(btn.dataset.track === state.track));
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.view === state.view));
     btn.addEventListener('click', async () => {
-      state.track = btn.dataset.track;
-      document.querySelectorAll('[data-track]').forEach((b) =>
-        b.setAttribute('aria-pressed', String(b.dataset.track === state.track))
+      state.view = btn.dataset.view;
+      document.querySelectorAll('[data-view]').forEach((b) =>
+        b.setAttribute('aria-pressed', String(b.dataset.view === state.view))
       );
       const url = new URL(location.href);
-      url.searchParams.set('track', state.track);
+      url.searchParams.set('view', state.view);
       history.replaceState(null, '', url);
       // 切视图失败不能变成 unhandled rejection，也不能把旧地图留在屏幕上装作成功。
       await reload();
@@ -552,7 +549,7 @@ async function reloadWeeks() {
 
 async function loadWeeks() {
   const days = Number($('#days-per-week').value) || 5;
-  const res = await fetch(`/api/plan/weeks?track=${encodeURIComponent(state.track)}&daysPerWeek=${days}&hours=1.5&targetWeeks=12`);
+  const res = await fetch(`/api/plan/weeks?view=${encodeURIComponent(state.view)}&daysPerWeek=${days}&hours=1.5&targetWeeks=12`);
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error ?? `周表读取失败：HTTP ${res.status}`);

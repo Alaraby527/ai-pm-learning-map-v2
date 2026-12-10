@@ -2,7 +2,7 @@
  * 学习计划生成器。
  * 顺序依据是「依赖」而不是「层级」——层告诉你大概在哪，依赖告诉你现在能学什么。
  */
-import { capacityMinutes, TRACK_MAX_ORDINAL } from '../../packages/contracts/index.mjs';
+import { capacityMinutes, viewRange, VIEW_DEFAULT } from '../../packages/contracts/index.mjs';
 
 /** Kahn 拓扑排序，同层内按时长从长到短（先啃硬骨头），再按 id 保证确定性。 */
 export function topoSort(nodes, edges, { layerOrdinal = new Map() } = {}) {
@@ -110,18 +110,18 @@ function packSequential(ordered, capacity) {
 }
 
 /**
- * 取出某个视图（层 ≤ maxOrdinal 的必学节点）的拓扑顺序与依赖表。
+ * 取出某个视图（层落在 [min,max] 内的必学节点）的拓扑顺序与依赖表。
  * `buildPlan`（按天）和 `buildWeeks`（按周）都从这里取数 —— 两张表共用同一个顺序，
  * 所以「12 周表」和「每日计划」在结构上不可能互相矛盾。
  */
-function coreOrder(db, maxOrdinal) {
+function coreOrder(db, min, max) {
   const nodes = db
     .prepare(
       `SELECT n.id, n.layer_id, n.title, n.est_minutes, n.depth, n.track
        FROM nodes n JOIN layers l ON l.id = n.layer_id
-       WHERE l.ordinal <= ? AND n.depth = 'core'`
+       WHERE l.ordinal BETWEEN ? AND ? AND n.depth = 'core'`
     )
-    .all(maxOrdinal);
+    .all(min, max);
 
   const edges = db.prepare('SELECT prev_id, next_id FROM node_deps').all();
   const layerOrdinal = new Map(db.prepare('SELECT id, ordinal FROM layers').all().map((l) => [l.id, l.ordinal]));
@@ -145,12 +145,11 @@ function coreOrder(db, maxOrdinal) {
 /**
  * 生成计划。返回结构见 packages/contracts 的 validatePlanPayload。
  */
-export function buildPlan(db, { hours = 1.5, track = 'career', now = new Date() } = {}) {
-  const maxOrdinal = TRACK_MAX_ORDINAL[track];
-  if (!maxOrdinal) throw new Error(`未知视图：${track}`);
+export function buildPlan(db, { hours = 1.5, view = VIEW_DEFAULT, now = new Date() } = {}) {
+  const { min, max } = viewRange(view);
   const capacity = capacityMinutes(hours);
 
-  const { ordered, prereqMap, allPrereqs } = coreOrder(db, maxOrdinal);
+  const { ordered, prereqMap, allPrereqs } = coreOrder(db, min, max);
   const days = packDays(ordered, capacity, prereqMap);
 
   const satisfied = new Set();
@@ -183,7 +182,7 @@ export function buildPlan(db, { hours = 1.5, track = 'career', now = new Date() 
   });
 
   return {
-    track,
+    view,
     hours: Number(hours),
     capacity,
     generatedAt: now.toISOString(),
@@ -226,10 +225,9 @@ function ymd(date) {
  */
 export function buildWeeks(
   db,
-  { hours = 1.5, daysPerWeek = 5, track = 'career', targetWeeks = 12, start = null, now = new Date() } = {}
+  { hours = 1.5, daysPerWeek = 5, view = VIEW_DEFAULT, targetWeeks = 12, start = null, now = new Date() } = {}
 ) {
-  const maxOrdinal = TRACK_MAX_ORDINAL[track];
-  if (!maxOrdinal) throw new Error(`未知视图：${track}`);
+  const { min, max } = viewRange(view);
 
   const perWeek = Math.round(Number(daysPerWeek));
   if (!Number.isFinite(perWeek) || perWeek < 1 || perWeek > 7) {
@@ -243,7 +241,7 @@ export function buildWeeks(
   const capacityPerDay = capacityMinutes(hours);
   const capacityPerWeek = capacityPerDay * perWeek;
 
-  const { ordered, prereqMap } = coreOrder(db, maxOrdinal);
+  const { ordered, prereqMap } = coreOrder(db, min, max);
   const days = packDays(ordered, capacityPerDay, prereqMap);
 
   const layers = db.prepare('SELECT id, title, ordinal, exit_artifact FROM layers').all();
@@ -315,7 +313,7 @@ export function buildWeeks(
   const hoursPerDayForTarget = Math.round((minutesPerDayForTarget / 60) * 4) / 4;
 
   return {
-    track,
+    view,
     hours: Number(hours),
     daysPerWeek: perWeek,
     targetWeeks: target,

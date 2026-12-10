@@ -22,12 +22,26 @@ export const QUESTION_LEVELS = Object.freeze(['remember', 'understand', 'apply',
 export const REVIEW_STATES = Object.freeze(['new', 'learning', 'review', 'relearning']);
 export const REVIEW_GRADES = Object.freeze([0, 1, 2, 3]);
 
-/** 每个视图最多覆盖到第几层。前端切换视图与后端生成计划共用这一份。 */
-export const TRACK_MAX_ORDINAL = Object.freeze({
-  beginner: 2,
-  advanced: 4,
-  career: 5,
+/**
+ * 视图 = 界面上那排按钮。前三个与 `nodes.track` 一一对应，**互不相交**；
+ * `all` 是「全图」，不是节点属性，所以它不在 TRACKS 里。
+ *
+ * 2026-12-10 用户两次指出「内容有重叠」后改成这样。原先三档按层序号做成嵌套
+ * （进阶含入门的全部，面试与晋升又含进阶的全部），于是切到「面试与晋升」还能看见
+ * 「AI 产品经理到底在做什么」。改成互斥：一档就是这一档该学的，一个字都不重复。
+ */
+export const VIEWS = Object.freeze(['beginner', 'advanced', 'career', 'all']);
+
+/** 每个视图覆盖第几层，含两端。三档互不相交，`all` 是并集。 */
+export const VIEW_LAYER_RANGE = Object.freeze({
+  beginner: Object.freeze([1, 2]),
+  advanced: Object.freeze([3, 4]),
+  career: Object.freeze([5, 5]),
+  all: Object.freeze([1, 5]),
 });
+
+/** 打开首页落在哪一档。全图，因为它是唯一一个不藏东西的视图。 */
+export const VIEW_DEFAULT = 'all';
 
 export const TRACK_LABELS = Object.freeze({
   beginner: '入门视图',
@@ -35,35 +49,56 @@ export const TRACK_LABELS = Object.freeze({
   career: '面试与晋升',
 });
 
-/** 该视图「前一档」覆盖到第几层；0 表示这是最小的一档。界面用它算出「这一档新加了几个节点」。 */
-export const TRACK_PREV_MAX_ORDINAL = Object.freeze({
-  beginner: 0,
-  advanced: TRACK_MAX_ORDINAL.beginner,
-  career: TRACK_MAX_ORDINAL.advanced,
-});
-
 /**
- * 三个视图是**套娃**，不是三选一：`advanced` 含 `beginner` 的全部节点，`career` 又含 `advanced` 的全部节点。
- * 界面必须把这件事写出来。用户切到「面试与晋升」却看见「AI 产品经理到底在做什么」时，第一反应是分类错了；
- * 实际是他选了范围最大的一档 —— 而页面从没说过这是范围而不是阶段，这是页面的失职，不是内容的问题。
+ * 每个按钮长什么样、覆盖到哪几层、点进去会看到什么。
+ * 按钮文字由 `tests/contracts.test.mjs` 钉住两个 html，改了这里不改页面会红。
  */
-export const TRACK_SCOPE = Object.freeze({
+export const VIEW_SCOPE = Object.freeze({
   beginner: Object.freeze({
     button: '入门',
-    span: '前 2 层',
-    note: '只覆盖「PM 基本功 + AI 与 LLM 认知」两层。目标不是懂原理，是能听懂工程师在说什么。',
+    span: '第 1–2 层',
+    note: 'PM 基本功 + AI 与 LLM 认知。目标不是懂原理，是能听懂工程师在说什么。',
   }),
   advanced: Object.freeze({
     button: '进阶',
-    span: '前 4 层',
-    note: '在入门两层之上加「AI 产品设计 + 评测与工程」。这一档决定你能不能把 demo 变成能上线的东西。',
+    span: '第 3–4 层',
+    note: 'AI 产品设计 + 评测与工程。这一档决定你能不能把 demo 变成能上线的东西。',
   }),
   career: Object.freeze({
     button: '面试与晋升',
+    span: '第 5 层',
+    note: '落地与商业化：MVP 取舍、定价与 ROI、作品集、面试题库。',
+  }),
+  all: Object.freeze({
+    button: '全图',
     span: '全 5 层',
-    note: '五层齐全，另加「落地与商业化」里的面试题库、作品集与 ROI 论证。面试前用这一档通盘复习。',
+    note: '五层 48 个节点一次看完。想按顺序学，回到上面三档。',
   }),
 });
+
+/** 取视图的层区间；未知视图抛错，调用方不用自己拼字符串。 */
+export function viewRange(view) {
+  const range = VIEW_LAYER_RANGE[view];
+  if (!range) throw new Error(`未知视图：${view}`);
+  return { min: range[0], max: range[1] };
+}
+
+export function isView(v) {
+  return VIEWS.includes(v);
+}
+
+/** 客观题的两种形式。单选 4 个选项，判断固定「对 / 错」。 */
+export const QUIZ_KINDS = Object.freeze(['single', 'judge']);
+export const JUDGE_OPTIONS = Object.freeze(['对', '错']);
+export const QUIZ_OPTION_COUNT = 4;
+
+/** 字数区间。写手自检与验收脚本共用这一份，避免两处各写一套数字。 */
+export const ANSWER_LINE_MIN = 30;
+export const ANSWER_LINE_MAX = 60;
+export const QUIZ_EXPLAIN_MIN = 80;
+export const QUIZ_EXPLAIN_MAX = 150;
+
+export const QUIZ_KIND_LABELS = Object.freeze({ single: '单选', judge: '判断' });
 
 export const STATUS_LABELS = Object.freeze({
   todo: '未开始',

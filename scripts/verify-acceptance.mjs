@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, getUpstreamCheck } from '../apps/api/db.mjs';
 import { loadLessons } from '../apps/api/seed/lessons.mjs';
 import { NODES } from '../apps/api/seed/nodes.mjs';
-import { validateWeeksPayload, TRACKS, TRACK_SCOPE, TRACK_MAX_ORDINAL } from '../packages/contracts/index.mjs';
+import { validateWeeksPayload, VIEWS, VIEW_SCOPE, viewRange } from '../packages/contracts/index.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:4317';
 const DB_PATH = fileURLToPath(new URL('../data/app.db', import.meta.url));
@@ -100,11 +100,11 @@ async function layerContent() {
   check('content', '数据库有 ≥20 个资源', dbRes >= 20, `resources=${dbRes}`);
   check('content', '每个资源都有 GitHub 同步时间戳', synced === dbRes, `${synced}/${dbRes}`);
 
-  const map = await get('/api/map?track=career');
+  const map = await get('/api/map?view=all');
   check('content', '/api/map 节点数 == 数据库', map.body.stats.nodeCount === dbNodes, `${map.body.stats.nodeCount} vs ${dbNodes}`);
   check('content', '/api/map 资源数 == 数据库', map.body.stats.resourceCount === dbRes, `${map.body.stats.resourceCount} vs ${dbRes}`);
 
-  const plan = await get('/api/plan?hours=1.5&track=career');
+  const plan = await get('/api/plan?hours=1.5&view=all');
   const coreNodes = db.prepare("SELECT COUNT(*) c FROM nodes WHERE depth='core'").get().c;
   check('content', '计划覆盖全部必学节点', plan.body.nodeCount === coreNodes, `${plan.body.nodeCount} vs ${coreNodes}`);
   check('content', '每天不超过容量（单节点独占一天例外，AC-5）', plan.body.days.every((d) => d.totalMinutes <= plan.body.capacity || d.nodes.length === 1), '');
@@ -285,7 +285,7 @@ async function layerPage() {
   const db = openDb(DB_PATH);
   const dbNodes = db.prepare('SELECT COUNT(*) c FROM nodes').get().c;
   const dbRes = db.prepare('SELECT COUNT(*) c FROM resources').get().c;
-  const api = await get('/api/map?track=career');
+  const api = await get('/api/map?view=all');
 
   const html = (await get('/')).body;
   const grab = (id) => {
@@ -346,8 +346,8 @@ async function layerPage() {
   }
 
   // 首页推进表：周表必须和日计划是同一件事的两种刻度，而且和复习队列分区共存（不合并）
-  const weeks = await get('/api/plan/weeks?daysPerWeek=5&targetWeeks=12&track=career');
-  const plan = await get('/api/plan?track=career');
+  const weeks = await get('/api/plan/weeks?daysPerWeek=5&targetWeeks=12&view=all');
+  const plan = await get('/api/plan?view=all');
   check('page', '/api/plan/weeks 通过契约校验', weeks.status === 200 && validateWeeksPayload(weeks.body).length === 0, JSON.stringify(validateWeeksPayload(weeks.body ?? {}).slice(0, 2)));
   check(
     'page',
@@ -472,6 +472,7 @@ await layer('content', layerContent);
 await layer('learn', layerLearn);
 await layer('provenance', layerProvenance);
 await layer('views', layerViews);
+await layer('quiz', layerQuiz);
 await layer('wiki', layerWiki);
 await layer('fresh', layerFreshness);
 await layer('page', layerPage);
@@ -489,61 +490,158 @@ process.exit(report() ? 0 : 1);
  */
 async function layerViews() {
   const maps = {};
-  for (const t of TRACKS) maps[t] = (await get(`/api/map?track=${t}`)).body;
-  const ids = (t) => new Set(maps[t].layers.flatMap((l) => l.nodes.map((n) => n.id)));
-  const b = ids('beginner');
-  const a = ids('advanced');
-  const c = ids('career');
+  for (const v of VIEWS) maps[v] = (await get(`/api/map?view=${v}`)).body;
+  const ids = (v) => [...new Set(maps[v].layers.flatMap((l) => l.nodes.map((n) => n.id)))];
+  const [b, a, c, all] = ['beginner', 'advanced', 'career', 'all'].map(ids);
 
-  check('views', '进阶完整包含入门（套娃，不是互斥）', [...b].every((x) => a.has(x)), `入门 ${b.size} / 进阶 ${a.size}`);
-  check('views', '面试与晋升完整包含进阶', [...a].every((x) => c.has(x)), `进阶 ${a.size} / 全部 ${c.size}`);
-  check('views', '三档节点数严格递增', b.size < a.size && a.size < c.size, `${b.size} < ${a.size} < ${c.size}`);
-  // 这条故意断言「用户看到的那一幕存在」：f-role 在三档都出现。
-  // 它不是 bug —— 是页面必须解释的事实。页面若不解释，下一个人还会再问一次。
-  check(
-    'views',
-    '「AI 产品经理到底在做什么」在三档都可见 —— 所以页面必须解释重叠',
-    b.has('f-role') && a.has('f-role') && c.has('f-role'),
-    'f-role 是用户举例的那个节点'
-  );
+  // 用户 2026-12-10 的报障是一句人话：「你的入门进阶和面试晋升，内容有重叠」。
+  // 所以这一组的第一条不是数个数，是逐 id 证明**没有交集**。
+  const overlapBA = b.filter((x) => a.includes(x));
+  const overlapBC = b.filter((x) => c.includes(x));
+  const overlapAC = a.filter((x) => c.includes(x));
+  check('views', '三档两两不相交（用户报障的正面断言）', !overlapBA.length && !overlapBC.length && !overlapAC.length,
+    `交集：入门∩进阶 ${overlapBA.length} / 入门∩晋升 ${overlapBC.length} / 进阶∩晋升 ${overlapAC.length}`);
 
-  const home = browserDom('/?track=advanced');
+  const union = [...b, ...a, ...c];
+  check('views', '三档并起来正好是全图，不多不少',
+    new Set(union).size === union.length && union.slice().sort().join() === all.slice().sort().join(),
+    `三档合计 ${union.length} / 去重后 ${new Set(union).size} / 全图 ${all.length}`);
+
+  check('views', '四档的层区间与契约一致',
+    JSON.stringify(VIEWS.map((v) => viewRange(v))) ===
+      JSON.stringify([{ min: 1, max: 2 }, { min: 3, max: 4 }, { min: 5, max: 5 }, { min: 1, max: 5 }]),
+    VIEWS.map((v) => { const r = viewRange(v); return `${v}=${r.min}-${r.max}`; }).join(' '));
+
+  const ords = (v) => maps[v].layers.filter((l) => l.nodes.length > 0).map((l) => l.ordinal);
+  check('views', '每档只列本档覆盖的层',
+    JSON.stringify([ords('beginner'), ords('advanced'), ords('career'), ords('all')]) ===
+      JSON.stringify([[1, 2], [3, 4], [5], [1, 2, 3, 4, 5]]), '');
+
+  // 用户点名的那一幕，从此必须是反的：晋升档里不该再出现「AI 产品经理到底在做什么」。
+  check('views', '面试与晋升档里不再出现「AI 产品经理到底在做什么」',
+    b.includes('f-role') && !a.includes('f-role') && !c.includes('f-role'),
+    'f-role 是用户举例的那个节点，只在入门档');
+
+  check('views', '每档列出的节点数等于该档统计数（列表与统计不许两张皮）',
+    VIEWS.every((v) => maps[v].layers.flatMap((l) => l.nodes).length === maps[v].stats.nodeCount),
+    VIEWS.map((v) => `${v}:${maps[v].stats.nodeCount}`).join(' '));
+
+  const home = browserDom('/?view=beginner');
   if (!home) {
     check('views', '地图页可渲染', false, '没有可用的无头浏览器');
     return;
   }
-  for (const t of TRACKS) {
-    const text = `${TRACK_SCOPE[t].button} · ${TRACK_SCOPE[t].span}`;
+  for (const v of VIEWS) {
+    const text = `${VIEW_SCOPE[v].button} · ${VIEW_SCOPE[v].span}`;
     check('views', `按钮写明覆盖范围「${text}」`, home.includes(`>${text}</button>`), '');
   }
-  const total = a.size;
-  const fresh = maps.advanced.layers
-    .filter((l) => l.ordinal > TRACK_MAX_ORDINAL.beginner)
-    .flatMap((l) => l.nodes).length;
-  check(
-    'views',
-    '首页给出「本档共 N 个 / 其中 M 个是本档新增」，且与 API 对账',
-    home.includes(`这一档共 <b>${total} 个节点</b>`) && home.includes(`<b>${fresh} 个</b>是本档新加的`),
-    `总 ${total} / 新增 ${fresh}`
-  );
-  check(
-    'views',
-    '层头分出「本档新增」与「前面档已有」',
-    home.includes('本档新增') && home.includes('前面档已有'),
-    ''
-  );
-  const carried = maps.advanced.layers.filter((l) => l.ordinal <= TRACK_MAX_ORDINAL.beginner).length;
-  check('views', '「前面档已有」标在入门那两层上', carried === 2, `${carried} 层被标为已有`);
+  // 按钮文字带范围是上一版留下的好设计：三档互斥以后，用户更需要知道点下去会换掉整张图。
+  check('views', '首页四档按钮都在，且没有残留 data-track', !home.includes('data-track='), '');
+  check('views', '首页写清本档覆盖哪几层',
+    home.includes(VIEW_SCOPE.beginner.span) && home.includes(VIEW_SCOPE.career.span), '');
 
-  const first = browserDom('/?track=beginner');
-  check('views', '最小的一档说明自己是「范围最小的一档」', Boolean(first && first.includes('这是范围最小的一档')), '');
-  const planDom = browserDom('/plan.html?track=advanced');
-  check(
-    'views',
-    '计划页也写清层数范围，不只写「进阶」',
-    Boolean(planDom && planDom.includes('进阶 · 前 4 层')),
-    ''
+  const planDom = browserDom('/plan.html?view=career');
+  check('views', '计划页也写清层数范围，不只写「面试与晋升」',
+    Boolean(planDom && planDom.includes('面试与晋升 · 第 5 层')), '');
+  check('views', '计划页不再出现「本档新增 / 前面档已有」这类叠层说法',
+    Boolean(planDom && !planDom.includes('本档新增') && !planDom.includes('前面档已有')), '');
+}
+
+
+
+/**
+ * 客观题一组：题目、答案、「正确答案」那一行。
+ *
+ * 这一组真正要挡住的是**两处编辑面不一致**：课写在 apps/api/seed/lessons/*.json，
+ * 页面读的是 node_quiz / node_questions。改 JSON 忘了重新导入，页面照旧、不报错，
+ * 人眼看不出来 —— 只有把两边对起来才能发现。
+ */
+async function layerQuiz() {
+  const { lessons, skipped } = await loadLessons();
+  check('quiz', '48 份课全部通过内容体检（含 quiz 与 answer_line）', skipped.length === 0,
+    skipped.map((x) => `${x.file}: ${x.problems.join('；')}`).join(' | ') || '全绿');
+  const total = lessons.reduce((n, l) => n + (l.quiz?.length ?? 0), 0);
+  const singles = lessons.reduce((n, l) => n + (l.quiz ?? []).filter((z) => z.kind === 'single').length, 0);
+  check('quiz', '每份课至少 2 道客观题，且单选与判断各至少一道',
+    lessons.every((l) => (l.quiz ?? []).length >= 2 &&
+      (l.quiz ?? []).some((z) => z.kind === 'single') && (l.quiz ?? []).some((z) => z.kind === 'judge')),
+    `${lessons.length} 份 / ${total} 道（单选 ${singles}、判断 ${total - singles}）`);
+
+  // 单选答案的位置必须散开：48 道全押一个字母，蒙对率就成了 100%。
+  const pos = [0, 0, 0, 0];
+  for (const l of lessons) for (const z of l.quiz ?? []) if (z.kind === 'single') pos[z.answer] += 1;
+  check('quiz', '单选答案位置散开（没有哪个位置少于 5 道）', Math.min(...pos) >= 5, `A/B/C/D = ${pos.join('/')}`);
+
+  // 判断题都在反驳一句「常见误解」——所以正确项几乎总是「错」。
+  // 这是内容取向，不是缺陷，但得说清楚，否则下一个人会以为是写反了。
+  const judge = lessons.flatMap((l) => (l.quiz ?? []).filter((z) => z.kind === 'judge'));
+  const judgeFalse = judge.filter((z) => z.answer === 1).length;
+  check('quiz', '判断题以「错」为主（考的是反驳常见误解，不是送分）',
+    judgeFalse * 2 >= judge.length, `${judgeFalse}/${judge.length} 道以「错」为正确项`);
+
+  const lines = lessons.flatMap((l) => (l.questions ?? []).map((q) => q.answer_line ?? ''));
+  const badLines = lines.filter((x) => x.length < 30 || x.length > 60);
+  const lens = lines.map((x) => x.length);
+  check('quiz', `${lines.length} 道问答题每道都带 30–60 字的「正确答案」`, badLines.length === 0,
+    badLines.length ? `越界 ${badLines.length} 条，最短 ${Math.min(...lens)} / 最长 ${Math.max(...lens)}` : `${lines.length} 条`);
+
+  // 两处编辑面对账。
+  const db = openDb(DB_PATH);
+  const dbQuiz = db.prepare('SELECT node_id, ordinal, kind, q, answer, options_json FROM node_quiz ORDER BY node_id, ordinal').all();
+  const dbLines = db.prepare("SELECT COUNT(*) AS c FROM node_questions WHERE answer_line <> ''").get().c;
+  check('quiz', '库里客观题道数与课文件一致（改 JSON 必须重新导入）',
+    dbQuiz.length === total, `库 ${dbQuiz.length} / 文件 ${total}`);
+  check('quiz', '库里「正确答案」行数与课文件一致',
+    dbLines === lines.length, `库 ${dbLines} / 文件 ${lines.length}`);
+
+  // 课文件里 quiz **不带 ordinal**：序号由数组位置决定，`insertLesson` 按 `i + 1` 落库。
+  // 早先这里写成 `z.ordinal`，键全拼成 `a-agent#undefined`，于是 96 道题全报「库里多出」——
+  // 是这一行错了，不是库错了。
+  const seedQuiz = new Map(
+    lessons.flatMap((l) => (l.quiz ?? []).map((z, i) => [`${l.node_id}#${i + 1}`, z]))
   );
+  const selfOrdinal = lessons.flatMap((l) => (l.quiz ?? []).filter((z) => 'ordinal' in z).map((z) => l.node_id));
+  check('quiz', '课文件的客观题不自带 ordinal（序号＝数组位置，两处编辑面才不会各说各话）',
+    selfOrdinal.length === 0, selfOrdinal.slice(0, 3).join(' | ') || '48 份都没有');
+  const mismatched = [];
+  for (const row of dbQuiz) {
+    const z = seedQuiz.get(`${row.node_id}#${row.ordinal}`);
+    if (!z) { mismatched.push(`${row.node_id}#${row.ordinal} 库里多出`); continue; }
+    if (z.q !== row.q || z.answer !== row.answer || z.kind !== row.kind ||
+        JSON.stringify(z.options) !== row.options_json) {
+      mismatched.push(`${row.node_id}#${row.ordinal} 题干/答案/选项对不上`);
+    }
+  }
+  check('quiz', '库里每道题的题干、答案下标、选项都与课文件逐字一致', mismatched.length === 0,
+    mismatched.slice(0, 3).join(' | ') || `对账 ${dbQuiz.length} 道`);
+
+  // 越界与去重：选项重复会让「正确答案是 B」变成两道都对。
+  const badQuiz = [];
+  for (const l of lessons) {
+    (l.quiz ?? []).forEach((z, i) => {
+      const opts = z.options ?? [];
+      if (opts.length < 2) badQuiz.push(`${l.node_id}#${i + 1} 选项少于 2`);
+      if (!Number.isInteger(z.answer) || z.answer < 0 || z.answer >= opts.length) badQuiz.push(`${l.node_id}#${i + 1} 答案越界`);
+      if (new Set(opts).size !== opts.length) badQuiz.push(`${l.node_id}#${i + 1} 选项有重复`);
+    });
+  }
+  check('quiz', '没有选项重复或答案越界的客观题', badQuiz.length === 0, badQuiz.slice(0, 3).join(' | ') || '');
+
+  const wrong = (await get('/api/quiz/wrong')).body;
+  check('quiz', '错题本能答，且每行都带选项（能直接渲染，不只给下标）',
+    Array.isArray(wrong.items) && wrong.items.every((w) => Array.isArray(w.options) && w.options.length >= 2),
+    `${wrong.total} 条`);
+
+  const dom = browserDom('/node.html?id=f-role');
+  if (!dom) {
+    check('quiz', '节点页可渲染', false, '没有可用的无头浏览器');
+    return;
+  }
+  // 用 `class="opt` 而不是 `class="opt"`：答过的题按钮会多挂 ` right` / ` wrong`，
+  // 卡死等号会把「已经答过」的页面误判成「没画出选项」。
+  const opts = (dom.match(/class="opt[\s"]/g) ?? []).length;
+  check('quiz', '节点页真的画出了客观题的选项按钮', dom.includes('quiz-options') && opts >= 4, `选项按钮 ${opts} 个`);
+  check('quiz', '问答题折起来的那一行写着「正确答案」', dom.includes('answer-line') && dom.includes('正确答案'), '');
 }
 
 

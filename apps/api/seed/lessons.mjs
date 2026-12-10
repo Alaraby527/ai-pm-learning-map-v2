@@ -9,6 +9,15 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { NODES } from './nodes.mjs';
 import { NODE_RESOURCES } from './resources.mjs';
+import {
+  ANSWER_LINE_MIN,
+  ANSWER_LINE_MAX,
+  JUDGE_OPTIONS,
+  QUIZ_EXPLAIN_MIN,
+  QUIZ_EXPLAIN_MAX,
+  QUIZ_OPTION_COUNT,
+  QUIZ_KINDS,
+} from '../../../packages/contracts/index.mjs';
 
 const DIR = new URL('./lessons/', import.meta.url);
 const LEVELS = new Set(['remember', 'understand', 'apply', 'analyze']);
@@ -21,6 +30,7 @@ const LESSON_KEYS = [
   'task',
   'template',
   'questions',
+  'quiz',
   'recap_checks',
   'deep_read',
 ];
@@ -55,13 +65,64 @@ function addProblem(list, problem) {
 }
 
 /**
+ * 客观题的体检，单独拆出来。
+ *
+ * 「题目有正确答案」这件事必须机器判得了：选项个数、答案下标、判断题的固定选项，
+ * 只要错一个，用户点下去就会遇到一道判不出对错的题 —— 那比没有题更糟。
+ * 正确答案在全库里的位置分布，由验收脚本查（单看一份文件看不出分布）。
+ */
+export function validateQuiz(p, quiz) {
+  if (!Array.isArray(quiz) || quiz.length !== 2) {
+    p.push(`quiz 应正好 2 道，实为 ${Array.isArray(quiz) ? quiz.length : '非数组'}`);
+    return;
+  }
+  if (quiz[0]?.kind !== 'single') p.push('quiz[0] 应是单选（kind=single）');
+  if (quiz[1]?.kind !== 'judge') p.push('quiz[1] 应是判断（kind=judge）');
+
+  quiz.forEach((item, i) => {
+    const at = `quiz[${i}]`;
+    if (!hasKeys(item, ['kind', 'q', 'options', 'answer', 'explain'])) {
+      p.push(`${at} 字段不全`);
+      return;
+    }
+    if (!QUIZ_KINDS.includes(item.kind)) p.push(`${at}.kind 非法：${item.kind}`);
+    if (!Array.isArray(item.options)) {
+      p.push(`${at}.options 必须是数组`);
+      return;
+    }
+    if (item.kind === 'single' && item.options.length !== QUIZ_OPTION_COUNT) {
+      p.push(`${at}.options 单选应有 ${QUIZ_OPTION_COUNT} 个，实为 ${item.options.length}`);
+    }
+    if (item.kind === 'judge') {
+      const same = item.options.length === JUDGE_OPTIONS.length && item.options.every((o, j) => o === JUDGE_OPTIONS[j]);
+      if (!same) p.push(`${at}.options 判断题的选项必须正好是「${JUDGE_OPTIONS.join('」「')}」`);
+    }
+    if (!Number.isInteger(item.answer) || item.answer < 0 || item.answer >= item.options.length) {
+      p.push(`${at}.answer 必须是 0–${item.options.length - 1} 的整数，实为 ${item.answer}`);
+    }
+    if (new Set(item.options).size !== item.options.length) p.push(`${at}.options 里有重复选项`);
+    if (len(item.explain) < QUIZ_EXPLAIN_MIN || len(item.explain) > QUIZ_EXPLAIN_MAX) {
+      p.push(`${at}.explain 应 ${QUIZ_EXPLAIN_MIN}–${QUIZ_EXPLAIN_MAX} 字，实为 ${len(item.explain)}`);
+    }
+    if (len(item.q) < 8) p.push(`${at}.q 太短，问不出一个能判对错的问题`);
+    addProblem(p, textProblem(`${at}.q`, item.q));
+    addProblem(p, textProblem(`${at}.explain`, item.explain));
+  });
+}
+
+/**
  * 体检一份课。返回问题清单（空数组 = 合格）。纯函数，测试直接喂假数据。
  * @param {object} o 课对象
  * @param {string} file 文件名（应等于 <node_id>.json）
  */
 export function validateLesson(o, file = '') {
   const p = [];
-  if (!hasKeys(o, LESSON_KEYS)) return ['顶层字段不是规定的 9 个'];
+  if (!hasKeys(o, LESSON_KEYS)) return [`顶层字段不是规定的 ${LESSON_KEYS.length} 个`];
+  // 键顺序没有语义，但它决定 diff 读不读得懂：8 个写手各写各的脚本时，`d.quiz = …`
+  // 会把新键追加到文件末尾 —— 值全对、体检全绿，diff 里却是满屏无关位移。
+  if (Object.keys(o).join(',') !== LESSON_KEYS.join(',')) {
+    p.push(`顶层字段顺序应为 ${LESSON_KEYS.join(' → ')}`);
+  }
   for (const k of Object.keys(o)) if (!LESSON_KEYS.includes(k)) p.push(`多出字段 ${k}`);
   if (!NODE_IDS.has(o.node_id)) p.push(`node_id 不在节点表里：${o.node_id}`);
   if (file && file !== `${o.node_id}.json`) p.push(`文件名 ${file} 与 node_id 对不上`);
@@ -109,13 +170,22 @@ export function validateLesson(o, file = '') {
   } else {
     let deep = 0;
     o.questions.forEach((q, i) => {
-      if (!hasKeys(q, ['q', 'a', 'key_points', 'level'])) p.push(`questions[${i}] 字段不全`);
+      if (!hasKeys(q, ['q', 'answer_line', 'a', 'key_points', 'level'])) p.push(`questions[${i}] 字段不全`);
+      if (Object.keys(q).join(',') !== 'q,answer_line,a,key_points,level') {
+        p.push(`questions[${i}] 字段顺序应为 q → answer_line → a → key_points → level`);
+      }
       if (!LEVELS.has(q.level)) p.push(`questions[${i}].level 非法：${q.level}`);
       if (q.level === 'apply' || q.level === 'analyze') deep += 1;
       if (len(q.a) < 60 || len(q.a) > ANSWER_MAX) p.push(`questions[${i}].a 应 60–${ANSWER_MAX} 字，实为 ${len(q.a)}`);
+      if (len(q.answer_line) < ANSWER_LINE_MIN || len(q.answer_line) > ANSWER_LINE_MAX) {
+        p.push(`questions[${i}].answer_line 应 ${ANSWER_LINE_MIN}–${ANSWER_LINE_MAX} 字，实为 ${len(q.answer_line)}`);
+      }
+      addProblem(p, textProblem(`questions[${i}].answer_line`, q.answer_line));
     });
     if (deep < 1) p.push('至少要有 1 道 apply 或 analyze 级题目');
   }
+
+  validateQuiz(p, o.quiz);
 
   if (!Array.isArray(o.recap_checks) || o.recap_checks.length !== 3) {
     p.push(`recap_checks 应正好 3 条，实为 ${Array.isArray(o.recap_checks) ? o.recap_checks.length : '非数组'}`);

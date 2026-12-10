@@ -31,6 +31,7 @@
   --color-warn-bg: #fff5e6;
   --color-danger: #d92d20;
   --color-success: #03a06a;
+  --color-success-bg: #e8f8f1;
 
   /* 五个能力层各自的颜色，只用在地图左侧那条色带上 */
   --color-l1: #0055ff;
@@ -215,6 +216,27 @@
   .qa-body { @apply px-4 py-3; }
   .qa-body > p { @apply mt-2 text-sm leading-7 text-ink-soft; }
   .keys { @apply mt-2 text-[11px] text-muted; }
+  /* 问答题的「正确答案」：用户要求题目得有正确答案，所以折起来的第一行就是它，
+     不让人先读一大段解析才找到哪句话是对的。 */
+  .answer-line { @apply mt-2 border-l-4 border-accent bg-paper-2 px-3 py-2 text-sm font-bold text-ink; }
+  .answer-line b { @apply mr-1 text-primary; }
+
+  /* 客观题：点一下当场判对错。答案本来就随节点一起下发，没有必要为一次点击往返一趟。 */
+  .quiz { @apply mt-3 border-2 border-ink bg-white; }
+  .quiz-head { @apply flex flex-wrap items-baseline gap-2 border-b-2 border-hair bg-paper-2 px-4 py-2.5; }
+  .quiz-body { @apply px-4 py-3; }
+  .quiz-options { @apply grid gap-1.5; }
+  .opt { @apply flex w-full items-start gap-2.5 border-2 border-hair bg-white px-3 py-2 text-left text-sm leading-6 transition; }
+  .opt:hover:not(:disabled) { @apply -translate-x-0.5 -translate-y-0.5 border-ink shadow-hard-sm; }
+  .opt:disabled { @apply cursor-default; }
+  .opt-key { @apply mt-px grid size-5 shrink-0 place-items-center border-2 border-ink bg-paper-2 text-[11px] font-extrabold; }
+  .opt.right { @apply border-success bg-success-bg; }
+  .opt.right .opt-key { @apply border-success bg-success text-white; }
+  .opt.wrong { @apply border-danger bg-white text-danger; }
+  .opt.wrong .opt-key { @apply border-danger bg-danger text-white; }
+  .quiz-verdict { @apply mt-3 border-t-2 border-hair pt-2.5 text-sm leading-6 text-ink-soft; }
+  .quiz-verdict .ok { @apply font-extrabold text-success; }
+  .quiz-verdict .err { @apply font-extrabold text-danger; }
   .fold { @apply cursor-pointer text-xs font-extrabold text-primary; }
   .grades { @apply mt-3 flex flex-wrap gap-2; }
   .recap-box { @apply mt-2 w-full border-2 border-hair bg-white px-2.5 py-2 text-sm leading-6; }

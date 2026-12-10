@@ -62,7 +62,7 @@ test('findCycle 能定位环', () => {
 
 test('getMap 按层聚合、状态缺省为 todo', () => {
   const db = fresh();
-  const map = getMap(db, { track: 'career' });
+  const map = getMap(db, { view: 'all' });
   assert.equal(map.layers.length, 5);
   assert.deepEqual(map.layers.map((l) => l.id), ['foundation', 'ai-basics', 'ai-design', 'eval-engineering', 'shipping']);
   const first = map.layers[0].nodes[0];
@@ -72,12 +72,14 @@ test('getMap 按层聚合、状态缺省为 todo', () => {
 
 test('getMap 未知视图直接报错', () => {
   const db = fresh();
-  assert.throws(() => getMap(db, { track: 'expert' }), /未知视图/);
+  assert.throws(() => getMap(db, { view: 'expert' }), /未知视图/);
+  // 默认视图必须能取到，否则前端不带参数时首屏就 400。
+  assert.ok(getMap(db).layers.length > 0);
 });
 
 test('入门视图的统计只算前两层', () => {
   const db = fresh();
-  const beginner = getMap(db, { track: 'beginner' });
+  const beginner = getMap(db, { view: 'beginner' });
   const expected = NODES.filter((n) => ['foundation', 'ai-basics'].includes(n.layer_id)).length;
   assert.equal(beginner.stats.nodeCount, expected);
   assert.ok(beginner.stats.nodeCount < NODES.length);
@@ -90,6 +92,24 @@ test('入门视图的统计只算前两层', () => {
     beginner.layers.filter((l) => l.nodes.length > 0).map((l) => l.id),
     ['foundation', 'ai-basics']
   );
+});
+
+test('三个档位的节点集合两两不相交，并集等于全图', () => {
+  // 「内容有重叠」是用户 2026-12-10 的报障原话。这条把「不重叠」钉在 db 层：
+  // 即便有人把 VIEW_LAYER_RANGE 改回嵌套，这里也会红，而不是等用户在页面上发现。
+  const db = fresh();
+  const ids = (v) => getMap(db, { view: v }).layers.flatMap((l) => l.nodes.map((n) => n.id));
+  const [b, a, c] = ['beginner', 'advanced', 'career'].map(ids);
+  const all = ids('all');
+
+  for (const [x, y, nx, ny] of [[b, a, '入门', '进阶'], [b, c, '入门', '面试与晋升'], [a, c, '进阶', '面试与晋升']]) {
+    const dup = x.filter((id) => y.includes(id));
+    assert.deepEqual(dup, [], `${nx}与${ny}之间有重叠：${dup}`);
+  }
+  const union = [...b, ...a, ...c];
+  assert.equal(new Set(union).size, union.length, '三档并起来有重复');
+  assert.deepEqual([...union].sort(), [...all].sort(), '三档并集必须正好是全图');
+  assert.ok(!c.includes('f-role'), '面试与晋升档不该再包含「AI 产品经理到底在做什么」');
 });
 
 test('getNode 返回层、前置、解锁与资源', () => {

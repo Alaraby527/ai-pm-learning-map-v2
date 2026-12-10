@@ -13,12 +13,13 @@ import {
   getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr,
   searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows,
   getUpstreamCheck,
+  recordQuizAttempt, listWrongQuiz,
 } from './db.mjs';
 import { buildPlan, buildWeeks } from './plan.mjs';
 import { makeClient } from './github.mjs';
 import { runMetadataSync, runDiscovery, needsSync } from './sync.mjs';
 import { checkUpstream, checkIsFresh, pullMissing, linkNodes, freshnessSummary } from './wiki.mjs';
-import { isStatus, isTrack, TRACK_MAX_ORDINAL } from '../../packages/contracts/index.mjs';
+import { isStatus, isView, VIEW_DEFAULT } from '../../packages/contracts/index.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const WEB_ROOT = join(HERE, '..', 'web');
@@ -30,6 +31,14 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
 };
+
+/**
+ * 取视图参数。主名是 `view`，`track` 是同义的旧名——早期版本的链接和书签里写的是 `track`，
+ * 没必要为了改名让它们 400。两个都没给就用 `VIEW_DEFAULT`。
+ */
+function pickView(searchParams) {
+  return searchParams.get('view') ?? searchParams.get('track') ?? VIEW_DEFAULT;
+}
 
 export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), client = makeClient(), log = console.log } = {}) {
   const db = initDb(dbPath);
@@ -126,16 +135,16 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       return json(res, 200, {
         ok: true,
         now: new Date().toISOString(),
-        rows: getStats(db, { maxOrdinal: 5 }),
+        rows: getStats(db),
         learn: countLearnRows(db),
         wiki: countWikiRows(db),
       });
     }
 
     if (pathname === '/api/map' && req.method === 'GET') {
-      const track = searchParams.get('track') ?? 'career';
-      if (!isTrack(track)) return json(res, 400, { error: `未知视图：${track}` });
-      return json(res, 200, getMap(db, { track }));
+      const view = pickView(searchParams);
+      if (!isView(view)) return json(res, 400, { error: `未知视图：${view}` });
+      return json(res, 200, getMap(db, { view }));
     }
 
     if (pathname.startsWith('/api/node/') && req.method === 'GET') {
@@ -190,12 +199,34 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       }
     }
 
+    // 客观题作答留痕。`answer` 其实是随 /api/node 一起下发的（本地单人学习工具，
+    // 把正确答案藏起来只是骗自己），所以前端当场就能判对错、不卡顿；
+    // 这个端点负责**记下来**（错题本要用），顺手在服务端再判一次，
+    // 两边算出来的对错必须一致 —— 不一致说明答案下标和选项对不上，宁可在这里报错。
+    if (pathname === '/api/quiz/attempt' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.nodeId) return json(res, 400, { error: '缺少 nodeId' });
+      if (!Number.isInteger(body.ordinal)) return json(res, 400, { error: '缺少 ordinal（第几道题，从 1 数）' });
+      if (!Number.isInteger(body.chosen)) return json(res, 400, { error: '缺少 chosen（选了第几个选项，从 0 数）' });
+      try {
+        return json(res, 200, { ok: true, ...recordQuizAttempt(db, body.nodeId, body.ordinal, body.chosen) });
+      } catch (err) {
+        return json(res, 400, { error: err.message });
+      }
+    }
+
+    // 错题本：各节点最后作答为错、且之后没答对过的题。
+    if (pathname === '/api/quiz/wrong' && req.method === 'GET') {
+      const items = listWrongQuiz(db);
+      return json(res, 200, { total: items.length, items });
+    }
+
     if (pathname === '/api/plan' && req.method === 'GET') {
       const hours = Number(searchParams.get('hours') ?? 1.5);
-      const track = searchParams.get('track') ?? 'career';
-      if (!isTrack(track)) return json(res, 400, { error: `未知视图：${track}` });
+      const view = pickView(searchParams);
+      if (!isView(view)) return json(res, 400, { error: `未知视图：${view}` });
       try {
-        return json(res, 200, buildPlan(db, { hours, track }));
+        return json(res, 200, buildPlan(db, { hours, view }));
       } catch (err) {
         return json(res, 400, { error: err.message });
       }
@@ -206,13 +237,13 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       const hours = Number(searchParams.get('hours') ?? 1.5);
       const daysPerWeek = Number(searchParams.get('daysPerWeek') ?? 5);
       const targetWeeks = Number(searchParams.get('targetWeeks') ?? 12);
-      const track = searchParams.get('track') ?? 'career';
+      const view = pickView(searchParams);
       const startRaw = searchParams.get('start');
       const start = startRaw ? new Date(startRaw) : null;
-      if (!isTrack(track)) return json(res, 400, { error: `未知视图：${track}` });
+      if (!isView(view)) return json(res, 400, { error: `未知视图：${view}` });
       if (startRaw && Number.isNaN(start.getTime())) return json(res, 400, { error: `起始日期看不懂：${startRaw}（要 YYYY-MM-DD）` });
       try {
-        return json(res, 200, buildWeeks(db, { hours, daysPerWeek, targetWeeks, track, start }));
+        return json(res, 200, buildWeeks(db, { hours, daysPerWeek, targetWeeks, view, start }));
       } catch (err) {
         return json(res, 400, { error: err.message });
       }
@@ -353,7 +384,7 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       if (url.pathname === '/' || url.pathname === '/index.html') {
         const wiki = freshnessSummary(db).wiki;
         return await renderPage(res, 'index.html', {
-          stats: getStats(db, { maxOrdinal: 5 }),
+          stats: getStats(db),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,
           now: new Date().toISOString(),
           dueCount: countLearnRows(db).due_today,
@@ -369,7 +400,7 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       }
       if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html'].includes(url.pathname)) {
         return await renderPage(res, url.pathname.slice(1), {
-          stats: getStats(db, { maxOrdinal: 5 }),
+          stats: getStats(db),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,
           now: new Date().toISOString(),
         });

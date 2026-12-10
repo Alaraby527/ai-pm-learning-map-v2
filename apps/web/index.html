@@ -69,13 +69,14 @@
 <main class="mx-auto max-w-5xl px-6 pb-16">
   <div class="mt-5 flex flex-wrap items-center gap-3">
     <!-- 分段控件：靠 aria-pressed 换皮，不需要额外的 JS。
-         按钮文字必须带上「覆盖到第几层」—— 这三档是套娃（进阶含入门、全部含进阶），不是三选一。
-         少了这几个字，用户切到「面试与晋升」看见「AI 产品经理到底在做什么」就会以为分类错了。
-         tests/contracts.test.mjs 盯着这段文字与 TRACK_SCOPE 一致。 -->
+         按钮文字必须带上「覆盖到第几层」—— 三档是**范围互斥**的，外加一个「全图」把三者合起来。
+         少了这几个字，用户点「面试与晋升」却只看到 7 个节点时，会以为内容丢了。
+         tests/contracts.test.mjs 盯着这段文字与 VIEW_SCOPE 一致。 -->
     <div class="inline-flex border-2 border-ink bg-white" role="group" aria-label="选择视图">
-      <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-track="beginner" aria-pressed="false" title="入门 · 前 2 层">入门 · 前 2 层</button>
-      <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-track="advanced" aria-pressed="false" title="进阶 · 前 4 层">进阶 · 前 4 层</button>
-      <button class="px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-track="career" aria-pressed="true" title="面试与晋升 · 全 5 层">面试与晋升 · 全 5 层</button>
+      <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-view="beginner" aria-pressed="false" title="入门 · 第 1–2 层">入门 · 第 1–2 层</button>
+      <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-view="advanced" aria-pressed="false" title="进阶 · 第 3–4 层">进阶 · 第 3–4 层</button>
+      <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-view="career" aria-pressed="false" title="面试与晋升 · 第 5 层">面试与晋升 · 第 5 层</button>
+      <button class="px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-view="all" aria-pressed="true" title="全图 · 全 5 层">全图 · 全 5 层</button>
     </div>
     <div class="ml-auto flex flex-wrap items-center gap-2">
       <a class="border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/plan.html">生成学习计划</a>
@@ -84,7 +85,7 @@
     </div>
   </div>
 
-  <p class="mt-4 border-2 border-hair bg-white px-3 py-2 text-sm text-ink-soft" id="track-note">五层齐全，另加「落地与商业化」里的面试题库、作品集与 ROI 论证。面试前用这一档通盘复习。</p>
+  <p class="mt-4 border-2 border-hair bg-white px-3 py-2 text-sm text-ink-soft" id="track-note">五层 48 个节点一次看完。想按顺序学，回到上面三档。</p>
   <p class="mt-2 border-2 border-hair bg-paper-2 px-3 py-2 text-sm text-ink-soft" id="track-scope">正在统计这一档的节点…</p>
 
   <section class="mt-6 border-2 border-warn bg-warn-bg p-5 shadow-hard-sm" id="stale-panel" hidden>

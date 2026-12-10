@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createApp } from '../apps/api/server.mjs';
 import { getStats, countRows } from '../apps/api/db.mjs';
-import { validateMapPayload, validatePlanPayload, validateWeeksPayload } from '../packages/contracts/index.mjs';
+import { validateMapPayload, validatePlanPayload, validateWeeksPayload, VIEWS } from '../packages/contracts/index.mjs';
 
 /** 起一个内存数据库的服务，端口让系统分配。 */
 async function boot() {
@@ -45,7 +45,7 @@ async function boot() {
 test('GET /api/map 通过契约校验，且数字与数据库一致', async (t) => {
   const app = await boot();
   t.after(() => app.close());
-  const { status, body } = await app.get('/api/map?track=career');
+  const { status, body } = await app.get('/api/map?view=all');
   assert.equal(status, 200);
   assert.deepEqual(validateMapPayload(body), []);
   const rows = countRows(app.db);
@@ -53,28 +53,49 @@ test('GET /api/map 通过契约校验，且数字与数据库一致', async (t) 
   assert.equal(body.stats.resourceCount, rows.resources);
 });
 
-test('GET /api/map 三种视图返回的节点数依次递增', async (t) => {
+test('GET /api/map 四档视图：三档互不相交，合起来正好是全图', async (t) => {
+  // 这条是用户 2026-12-10 报障的正面断言。他原话是「你的入门进阶和面试晋升，内容有重叠」——
+  // 所以这里不只数个数，而是逐 id 证明三个档位没有交集、并集等于全图。
   const app = await boot();
   t.after(() => app.close());
-  const counts = [];
-  const ordinals = [];
-  for (const track of ['beginner', 'advanced', 'career']) {
-    const { body } = await app.get(`/api/map?track=${track}`);
-    counts.push(body.stats.nodeCount);
+
+  const byView = {};
+  const ordinals = {};
+  for (const view of VIEWS) {
+    const { status, body } = await app.get(`/api/map?view=${view}`);
+    assert.equal(status, 200);
+    assert.deepEqual(validateMapPayload(body), []);
     // 只断言 stats.nodeCount 是抓不到「统计过滤了层、列表没过滤节点」这个 bug 的：
     // 曾经呈现出来的就是「入门视图写着 19 个必学，页面却列出 44 个节点」。
-    const listed = body.layers.reduce((sum, l) => sum + l.nodes.length, 0);
-    assert.equal(listed, body.stats.nodeCount, `${track} 视图：列出的节点数必须等于统计数`);
-    ordinals.push(body.layers.filter((l) => l.nodes.length > 0).map((l) => l.ordinal));
+    const ids = body.layers.flatMap((l) => l.nodes.map((n) => n.id));
+    assert.equal(ids.length, body.stats.nodeCount, `${view} 视图：列出的节点数必须等于统计数`);
+    byView[view] = ids;
+    ordinals[view] = body.layers.filter((l) => l.nodes.length > 0).map((l) => l.ordinal);
   }
-  assert.ok(counts[0] < counts[1] && counts[1] < counts[2], `节点数应递增：${counts}`);
-  assert.deepEqual(ordinals, [[1, 2], [1, 2, 3, 4], [1, 2, 3, 4, 5]]);
+
+  const three = ['beginner', 'advanced', 'career'];
+  for (let i = 0; i < three.length; i += 1) {
+    for (let j = i + 1; j < three.length; j += 1) {
+      const dup = byView[three[i]].filter((id) => byView[three[j]].includes(id));
+      assert.deepEqual(dup, [], `${three[i]} 与 ${three[j]} 之间有重叠：${dup}`);
+    }
+  }
+  const union = three.flatMap((v) => byView[v]);
+  assert.equal(new Set(union).size, union.length, '三档之间有重复，并集会小于三者之和');
+  assert.deepEqual([...union].sort(), [...byView.all].sort(), '三档并集必须正好是全图，不多不少');
+
+  assert.deepEqual(ordinals, { beginner: [1, 2], advanced: [3, 4], career: [5], all: [1, 2, 3, 4, 5] });
+
+  // 用户点名要看的那一条：「AI 产品经理到底在做什么」只该出现在入门档。
+  // 这是把报障原句钉成测试，而不是钉成一句注释。
+  assert.ok(byView.beginner.includes('f-role'), '入门档应当有「AI 产品经理到底在做什么」');
+  assert.ok(!byView.career.includes('f-role'), '面试与晋升档里不该再出现「AI 产品经理到底在做什么」');
 });
 
 test('GET /api/map 非法视图返回 400', async (t) => {
   const app = await boot();
   t.after(() => app.close());
-  const { status, body } = await app.get('/api/map?track=expert');
+  const { status, body } = await app.get('/api/map?view=expert');
   assert.equal(status, 400);
   assert.ok(body.error.includes('未知视图'));
 });
@@ -99,8 +120,8 @@ test('GET /api/node/:id 不存在返回 404', async (t) => {
 test('GET /api/plan 通过契约校验，不同时长天数不同', async (t) => {
   const app = await boot();
   t.after(() => app.close());
-  const a = await app.get('/api/plan?hours=1&track=career');
-  const b = await app.get('/api/plan?hours=2&track=career');
+  const a = await app.get('/api/plan?hours=1&view=all');
+  const b = await app.get('/api/plan?hours=2&view=all');
   assert.equal(a.status, 200);
   assert.deepEqual(validatePlanPayload(a.body), []);
   assert.deepEqual(validatePlanPayload(b.body), []);
@@ -120,7 +141,7 @@ test('POST /api/progress 写入后 map 与 plan 同步反映', async (t) => {
   t.after(() => app.close());
   const post = await app.post('/api/progress', { nodeId: 'f-role', status: 'done' });
   assert.equal(post.status, 200);
-  const map = await app.get('/api/map?track=career');
+  const map = await app.get('/api/map?view=all');
   assert.equal(map.body.stats.doneCount, 1);
   const node = map.body.layers[0].nodes.find((n) => n.id === 'f-role');
   assert.equal(node.status, 'done');
@@ -176,7 +197,7 @@ test('首页服务端渲染的数字与 /api/map、数据库三方一致', async
   const app = await boot();
   t.after(() => app.close());
   const html = (await app.get('/')).body;
-  const stats = getStats(app.db, { maxOrdinal: 5 });
+  const stats = getStats(app.db);
 
   const grab = (id) => {
     const m = html.match(new RegExp(`id="${id}">([^<]+)<`));
@@ -186,7 +207,7 @@ test('首页服务端渲染的数字与 /api/map、数据库三方一致', async
   assert.equal(Number(grab('s-res')), stats.resourceCount);
   assert.equal(Number(grab('s-done')), stats.doneCount);
 
-  const api = await app.get('/api/map?track=career');
+  const api = await app.get('/api/map?view=all');
   assert.equal(api.body.stats.nodeCount, stats.nodeCount);
   assert.equal(api.body.stats.resourceCount, stats.resourceCount);
   assert.ok(!html.includes('{{'), '首页不应残留未替换的占位符');
@@ -316,8 +337,8 @@ test('启动自动同步进行中，手动触发同一类型返回 409，不会�
 test('GET /api/plan/weeks 通过契约校验，且周数与日计划对得上', async (t) => {
   const app = await boot();
   t.after(() => app.close());
-  const w = await app.get('/api/plan/weeks?daysPerWeek=5&targetWeeks=12&track=career');
-  const p = await app.get('/api/plan?track=career');
+  const w = await app.get('/api/plan/weeks?daysPerWeek=5&targetWeeks=12&view=all');
+  const p = await app.get('/api/plan?view=all');
   assert.equal(w.status, 200);
   assert.deepEqual(validateWeeksPayload(w.body), []);
   assert.equal(w.body.nodeCount, p.body.nodeCount, '周表与日计划覆盖的节点数必须一致');
@@ -328,8 +349,8 @@ test('GET /api/plan/weeks 通过契约校验，且周数与日计划对得上', 
 test('GET /api/plan/weeks：每周天数越多周数越少', async (t) => {
   const app = await boot();
   t.after(() => app.close());
-  const a = await app.get('/api/plan/weeks?daysPerWeek=2&track=career');
-  const b = await app.get('/api/plan/weeks?daysPerWeek=7&track=career');
+  const a = await app.get('/api/plan/weeks?daysPerWeek=2&view=all');
+  const b = await app.get('/api/plan/weeks?daysPerWeek=7&view=all');
   assert.equal(a.status, 200);
   assert.equal(b.status, 200);
   assert.ok(b.body.totalWeeks < a.body.totalWeeks, `${b.body.totalWeeks} 应小于 ${a.body.totalWeeks}`);
@@ -338,7 +359,7 @@ test('GET /api/plan/weeks：每周天数越多周数越少', async (t) => {
 test('GET /api/plan/weeks 非法参数返回 400 而不是 500', async (t) => {
   const app = await boot();
   t.after(() => app.close());
-  for (const q of ['daysPerWeek=0', 'daysPerWeek=9', 'targetWeeks=0', 'track=nope']) {
+  for (const q of ['daysPerWeek=0', 'daysPerWeek=9', 'targetWeeks=0', 'view=nope']) {
     const { status, body } = await app.get(`/api/plan/weeks?${q}`);
     assert.equal(status, 400, `${q} 应该 400，实际 ${status}`);
     assert.ok(body.error, `${q} 应该带 error 说明`);
@@ -346,4 +367,85 @@ test('GET /api/plan/weeks 非法参数返回 400 而不是 500', async (t) => {
   const bad = await app.get('/api/plan/weeks?start=不是日期');
   assert.equal(bad.status, 400);
   assert.match(bad.body.error, /起始日期/);
+});
+
+test('POST /api/quiz/attempt 判对错并落库，GET /api/quiz/wrong 按最后一次作答报错题', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+
+  const first = await app.get('/api/node/f-role');
+  const quiz = first.body.lesson.quiz;
+  assert.equal(quiz.length, 2, 'f-role 应当有 2 道客观题');
+  const [single, judge] = quiz;
+  assert.equal(single.kind, 'single');
+  assert.equal(judge.kind, 'judge');
+  // 没答过时 lastChosen 必须是 null，不能用 0 冒充 —— 0 是「选了 A」，是真实作答。
+  assert.equal(single.lastChosen, null);
+
+  // 故意选一个不等于答案的下标。
+  const wrongPick = single.answer === 0 ? 1 : 0;
+  const bad = await app.post('/api/quiz/attempt', { nodeId: 'f-role', ordinal: single.ordinal, chosen: wrongPick });
+  assert.equal(bad.status, 200);
+  assert.equal(bad.body.correct, false);
+  assert.equal(bad.body.answer, single.answer);
+
+  const afterWrong = await (await app.get('/api/quiz/wrong')).body;
+  assert.equal(afterWrong.total, 1);
+  assert.equal(afterWrong.items[0].nodeId, 'f-role');
+  assert.equal(afterWrong.items[0].ordinal, single.ordinal);
+  assert.equal(afterWrong.items[0].chosen, wrongPick);
+  assert.ok(afterWrong.items[0].options.length >= 2, '错题本要能直接渲染选项，不能只给下标');
+
+  // 再答对一次，这道题应从错题本消失（判的是最后一次作答，不是「曾经错过」）。
+  const good = await app.post('/api/quiz/attempt', { nodeId: 'f-role', ordinal: single.ordinal, chosen: single.answer });
+  assert.equal(good.body.correct, true);
+  assert.equal((await app.get('/api/quiz/wrong')).body.total, 0);
+
+  // 节点页要能把「上次选了什么」带回来，刷新后才画得出上次的结果。
+  const again = await app.get('/api/node/f-role');
+  assert.equal(again.body.lesson.quiz[0].lastChosen, single.answer);
+  assert.equal(again.body.lesson.quiz[0].lastCorrect, true);
+});
+
+test('POST /api/quiz/attempt 的参数校验：缺字段、非整数、越界、无此题一律 400', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+
+  for (const body of [
+    { ordinal: 1, chosen: 0 },
+    { nodeId: 'f-role', chosen: 0 },
+    { nodeId: 'f-role', ordinal: 1 },
+    { nodeId: 'f-role', ordinal: 1.5, chosen: 0 },
+    { nodeId: 'f-role', ordinal: 1, chosen: '0' },
+  ]) {
+    assert.equal((await app.post('/api/quiz/attempt', body)).status, 400, JSON.stringify(body));
+  }
+  // 越界是 400 带原因，不是 500，也不是静默记一条脏数据。
+  const over = await app.post('/api/quiz/attempt', { nodeId: 'f-role', ordinal: 1, chosen: 99 });
+  assert.equal(over.status, 400);
+  assert.match(over.body.error, /越界/);
+  const none = await app.post('/api/quiz/attempt', { nodeId: 'f-role', ordinal: 9, chosen: 0 });
+  assert.equal(none.status, 400);
+  assert.match(none.body.error, /没有第 9 道/);
+  // 校验失败不该留下任何痕迹。
+  assert.equal((await app.get('/api/quiz/wrong')).body.total, 0);
+});
+
+test('每道问答题都带「正确答案」那一行，每个节点至少 2 道客观题', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const map = await app.get('/api/map?view=all');
+  const ids = map.body.layers.flatMap((l) => l.nodes.map((n) => n.id));
+  assert.equal(ids.length, 48);
+
+  for (const id of ids) {
+    const { body } = await app.get(`/api/node/${id}`);
+    assert.ok(body.lesson, `${id} 没有课`);
+    for (const q of body.lesson.questions) {
+      const line = q.answer_line ?? '';
+      assert.ok(line.length >= 30 && line.length <= 60, `${id} 的 answer_line 长度 ${line.length} 越界`);
+      assert.ok(!/详见|参阅|阅读原文|见原文/.test(line), `${id} 的 answer_line 把学习推回了外链`);
+    }
+    assert.ok(body.lesson.quiz.length >= 2, `${id} 的客观题少于 2 道`);
+  }
 });

@@ -9,7 +9,7 @@ import { LAYERS } from './seed/layers.mjs';
 import { NODES, DEPS } from './seed/nodes.mjs';
 import { RESOURCES, NODE_RESOURCES, VERIFIED_AT } from './seed/resources.mjs';
 import { loadLessons } from './seed/lessons.mjs';
-import { isStale, TRACK_MAX_ORDINAL } from '../../packages/contracts/index.mjs';
+import { isStale, viewRange, VIEW_DEFAULT } from '../../packages/contracts/index.mjs';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS layers (
@@ -106,11 +106,33 @@ CREATE TABLE IF NOT EXISTS node_questions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   node_id TEXT NOT NULL REFERENCES nodes(id),
   q TEXT NOT NULL,
+  answer_line TEXT NOT NULL,
   a TEXT NOT NULL,
   key_points TEXT NOT NULL,
   level TEXT NOT NULL CHECK (level IN ('remember','understand','apply','analyze')),
   ordinal INTEGER NOT NULL,
   UNIQUE (node_id, ordinal)
+);
+
+CREATE TABLE IF NOT EXISTS node_quiz (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id TEXT NOT NULL REFERENCES nodes(id),
+  kind TEXT NOT NULL CHECK (kind IN ('single','judge')),
+  q TEXT NOT NULL,
+  options_json TEXT NOT NULL,
+  answer INTEGER NOT NULL,
+  explain TEXT NOT NULL,
+  ordinal INTEGER NOT NULL,
+  UNIQUE (node_id, ordinal)
+);
+
+CREATE TABLE IF NOT EXISTS quiz_attempt (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id TEXT NOT NULL REFERENCES nodes(id),
+  ordinal INTEGER NOT NULL,
+  chosen INTEGER NOT NULL,
+  correct INTEGER NOT NULL,
+  at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS node_recap (
@@ -230,8 +252,22 @@ export function openDb(file) {
   return db;
 }
 
+/**
+ * 补列。`CREATE TABLE IF NOT EXISTS` 对**已存在**的表一个字段都不会加，
+ * 所以给老库加列必须单独走 ALTER TABLE —— 否则本地那个 data/app.db 里
+ * node_questions 会缺 answer_line，seed 一插入就报 "no column named answer_line"。
+ */
+function addColumnIfMissing(db, table, column, decl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+  }
+}
+
 export function migrate(db) {
   db.exec(SCHEMA);
+  addColumnIfMissing(db, 'node_questions', 'answer_line', "TEXT NOT NULL DEFAULT ''");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_quiz_attempt ON quiz_attempt(node_id, ordinal)');
   return db;
 }
 
@@ -308,10 +344,9 @@ export function initDb(file, opts = {}) {
 
 // ── 读 ───────────────────────────────────────────────────────────
 
-/** 一次取出地图全部数据。进度用 LEFT JOIN，缺省为 todo。 */
-export function getMap(db, { track = 'career' } = {}) {
-  const maxOrdinal = TRACK_MAX_ORDINAL[track];
-  if (!maxOrdinal) throw new Error(`未知视图：${track}`);
+/** 一次取出地图全部数据。进度用 LEFT JOIN，缺省为 todo。视图之间互不相交，见 packages/contracts 的 VIEW_LAYER_RANGE。 */
+export function getMap(db, { view = VIEW_DEFAULT } = {}) {
+  const { min, max } = viewRange(view);
 
   const layers = db
     .prepare('SELECT id,title,ordinal,entry_criteria,exit_artifact FROM layers ORDER BY ordinal')
@@ -324,10 +359,10 @@ export function getMap(db, { track = 'career' } = {}) {
               (SELECT COUNT(*) FROM node_resources nr WHERE nr.node_id = n.id) AS resource_count
        FROM nodes n LEFT JOIN progress p ON p.node_id = n.id
        JOIN layers l ON l.id = n.layer_id
-       WHERE l.ordinal <= ?
+       WHERE l.ordinal BETWEEN ? AND ?
        ORDER BY l.ordinal, n.est_minutes DESC, n.id`
     )
-    .all(maxOrdinal);
+    .all(min, max);
 
   const byLayer = new Map(layers.map((l) => [l.id, l]));
   for (const n of nodeRows) {
@@ -335,31 +370,31 @@ export function getMap(db, { track = 'career' } = {}) {
     byLayer.get(n.layer_id)?.nodes.push(rest);
   }
 
-  const stats = getStats(db, { maxOrdinal });
+  // 视图没覆盖到的层不返回，否则前端会渲染出「这一档里还有两层」的错觉。
+  const stats = getStats(db, { min, max });
   return {
-    track,
-    maxOrdinal,
-    layers,
+    view,
+    layers: layers.filter((l) => l.ordinal >= min && l.ordinal <= max),
     stats,
     syncedAt: latestSyncedAt(db),
   };
 }
 
 /** 只统计该视图覆盖到的层，避免「入门视图进度永远是 30%」这种误导。 */
-export function getStats(db, { maxOrdinal = 5 } = {}) {
+export function getStats(db, { min = 1, max = 5 } = {}) {
   const row = db
     .prepare(
       `SELECT
-         (SELECT COUNT(*) FROM nodes n JOIN layers l ON l.id=n.layer_id WHERE l.ordinal <= ?) AS nodeCount,
-         (SELECT COUNT(*) FROM nodes n JOIN layers l ON l.id=n.layer_id WHERE l.ordinal <= ? AND n.depth='core') AS coreCount,
+         (SELECT COUNT(*) FROM nodes n JOIN layers l ON l.id=n.layer_id WHERE l.ordinal BETWEEN ? AND ?) AS nodeCount,
+         (SELECT COUNT(*) FROM nodes n JOIN layers l ON l.id=n.layer_id WHERE l.ordinal BETWEEN ? AND ? AND n.depth='core') AS coreCount,
          (SELECT COUNT(*) FROM progress p JOIN nodes n ON n.id=p.node_id JOIN layers l ON l.id=n.layer_id
-            WHERE l.ordinal <= ? AND p.status='done') AS doneCount,
+            WHERE l.ordinal BETWEEN ? AND ? AND p.status='done') AS doneCount,
          (SELECT COUNT(*) FROM resources) AS resourceCount,
          (SELECT COUNT(*) FROM resources WHERE stale=1) AS staleCount,
          (SELECT COUNT(*) FROM candidates WHERE verdict='pending') AS pendingCandidates
       `
     )
-    .get(maxOrdinal, maxOrdinal, maxOrdinal);
+    .get(min, max, min, max, min, max);
   return {
     nodeCount: row.nodeCount,
     coreCount: row.coreCount,
@@ -583,6 +618,7 @@ export function insertLesson(db, lesson, { now = new Date() } = {}) {
   const { node_id: nodeId, why, concepts, digest, task, template, recap_checks: recapChecks, deep_read: deepRead } = lesson;
   if (!nodeId || typeof why !== 'string') throw new Error('课缺少 node_id 或 why');
   db.prepare('DELETE FROM node_questions WHERE node_id = ?').run(nodeId);
+  db.prepare('DELETE FROM node_quiz WHERE node_id = ?').run(nodeId);
   db.prepare('DELETE FROM node_lessons WHERE node_id = ?').run(nodeId);
   db.prepare(
     `INSERT INTO node_lessons (node_id,why,concepts_json,digest_json,task_json,template_json,recap_checks_json,deep_read_json,authored_at)
@@ -599,18 +635,33 @@ export function insertLesson(db, lesson, { now = new Date() } = {}) {
     now.toISOString()
   );
   const questions = lesson.questions ?? [];
-  const ins = db.prepare('INSERT INTO node_questions (node_id,q,a,key_points,level,ordinal) VALUES (?,?,?,?,?,?)');
+  const ins = db.prepare(
+    'INSERT INTO node_questions (node_id,q,answer_line,a,key_points,level,ordinal) VALUES (?,?,?,?,?,?,?)'
+  );
   questions.forEach((q, i) => {
-    ins.run(nodeId, q.q, q.a, JSON.stringify(q.key_points ?? []), q.level, i + 1);
+    ins.run(nodeId, q.q, q.answer_line, q.a, JSON.stringify(q.key_points ?? []), q.level, i + 1);
+  });
+  const quiz = lesson.quiz ?? [];
+  const insQuiz = db.prepare(
+    'INSERT INTO node_quiz (node_id,kind,q,options_json,answer,explain,ordinal) VALUES (?,?,?,?,?,?,?)'
+  );
+  quiz.forEach((item, i) => {
+    insQuiz.run(nodeId, item.kind, item.q, JSON.stringify(item.options ?? []), item.answer, item.explain, i + 1);
   });
   ensureReviewCard(db, nodeId, { now });
-  return { nodeId, questions: questions.length };
+  return { nodeId, questions: questions.length, quiz: quiz.length };
 }
 
-/** 读一个节点的完整课（含题目）；没有课返回 null。 */
+/** 读一个节点的完整课（含题目与客观题）；没有课返回 null。 */
 export function getLesson(db, nodeId) {
   const row = db.prepare('SELECT * FROM node_lessons WHERE node_id = ?').get(nodeId);
   if (!row) return null;
+  const attempts = new Map(
+    db
+      .prepare('SELECT ordinal, chosen, correct, at FROM quiz_attempt WHERE node_id = ? ORDER BY id')
+      .all(nodeId)
+      .map((a) => [a.ordinal, a])
+  );
   return {
     nodeId: row.node_id,
     why: row.why,
@@ -622,10 +673,63 @@ export function getLesson(db, nodeId) {
     deepRead: parseJson(row.deep_read_json, []),
     authoredAt: row.authored_at,
     questions: db
-      .prepare('SELECT id, q, a, key_points, level, ordinal FROM node_questions WHERE node_id = ? ORDER BY ordinal')
+      .prepare('SELECT id, q, answer_line, a, key_points, level, ordinal FROM node_questions WHERE node_id = ? ORDER BY ordinal')
       .all(nodeId)
       .map((q) => ({ ...q, key_points: parseJson(q.key_points, []) })),
+    // 判过没有、选了什么，跟着题目一起给前端 —— 否则刷新一次就忘了自己错过哪道。
+    quiz: db
+      .prepare('SELECT id, kind, q, options_json, answer, explain, ordinal FROM node_quiz WHERE node_id = ? ORDER BY ordinal')
+      .all(nodeId)
+      .map((z) => {
+        const a = attempts.get(z.ordinal);
+        return {
+          ...z,
+          options: parseJson(z.options_json, []),
+          lastChosen: a?.chosen ?? null,
+          lastCorrect: a ? a.correct === 1 : null,
+          answeredAt: a?.at ?? null,
+        };
+      }),
   };
+}
+
+/**
+ * 记一次客观题作答。客观题是机器判分的，答错要能进错题本，所以每次作答都留痕。
+ * `chosen` 越界直接抛错，而不是写进去一条判不出对错的记录。
+ */
+export function recordQuizAttempt(db, nodeId, ordinal, chosen, { now = new Date() } = {}) {
+  const item = db.prepare('SELECT options_json, answer FROM node_quiz WHERE node_id = ? AND ordinal = ?').get(nodeId, ordinal);
+  if (!item) throw new Error(`这个节点没有第 ${ordinal} 道客观题：${nodeId}`);
+  const count = parseJson(item.options_json, []).length;
+  if (!Number.isInteger(chosen) || chosen < 0 || chosen >= count) {
+    throw new Error(`选项下标越界：${chosen}（共 ${count} 个选项）`);
+  }
+  const correct = chosen === item.answer ? 1 : 0;
+  db.prepare('INSERT INTO quiz_attempt (node_id,ordinal,chosen,correct,at) VALUES (?,?,?,?,?)').run(
+    nodeId,
+    ordinal,
+    chosen,
+    correct,
+    now.toISOString()
+  );
+  return { nodeId, ordinal, chosen, correct: correct === 1, answer: item.answer };
+}
+
+/** 错题本：只列各节点最后作答为错、且此后没答对过的题。 */
+export function listWrongQuiz(db) {
+  return db
+    .prepare(
+      `SELECT z.node_id AS nodeId, z.ordinal, z.q, z.options_json AS optionsJson, z.answer, z.explain,
+              n.title AS nodeTitle, a.chosen, a.at
+       FROM quiz_attempt a
+       JOIN node_quiz z ON z.node_id = a.node_id AND z.ordinal = a.ordinal
+       JOIN nodes n ON n.id = z.node_id
+       WHERE a.id = (SELECT MAX(id) FROM quiz_attempt b WHERE b.node_id = a.node_id AND b.ordinal = a.ordinal)
+         AND a.correct = 0
+       ORDER BY a.at DESC`
+    )
+    .all()
+    .map((r) => ({ ...r, options: parseJson(r.optionsJson, []), optionsJson: undefined }));
 }
 
 export function getRecap(db, nodeId) {

@@ -36,7 +36,9 @@
 - 同步记录：`sync_runs(id, kind, started_at, finished_at, fetched, changed, failed, error)`
 - 进度：`progress(node_id, status, updated_at)`
 - 课程（2026-12-09 新增）：`node_lessons(node_id, why, concepts_json, digest_json, task_json, template_json, recap_checks_json, deep_read_json, authored_at)`
-- 自测题：`node_questions(id, node_id, q, a, key_points, level, ordinal)`
+- 自测题：`node_questions(id, node_id, q, answer_line, a, key_points, level, ordinal)`
+- 客观题（2026-12-10 新增）：`node_quiz(id, node_id, kind, q, options_json, answer, explain, ordinal)`，`UNIQUE(node_id, ordinal)`
+- 客观题作答（2026-12-10 新增）：`quiz_attempt(id, node_id, ordinal, chosen, correct, at)`
 - 复述：`node_recap(node_id, text, checks_json, updated_at)`
 - 复习卡：`review_card(node_id, state, ease, interval_days, due_at, lapses, reps, last_grade, updated_at)`
 - 复习日志：`review_log(id, node_id, grade, state_before, interval_before, at)`
@@ -53,6 +55,7 @@
 - `sync_runs.kind`：`metadata` | `discovery`
 - `progress.status`：`todo` | `doing` | `done`
 - `node_questions.level`：`remember` | `understand` | `apply` | `analyze`
+- `node_quiz.kind`：`single`（4 个选项）| `judge`（选项恒为 `['对','错']`）
 - `review_card.state`：`new` | `learning` | `review` | `relearning`
 - `review_log.grade`：`0` 忘了 | `1` 难 | `2` 记得 | `3` 简单
 
@@ -74,7 +77,8 @@
 - **学习法**（2026-12-09 用户拍板，选型与理由见 `docs/learning-methods.md`）：进 5 个（主动回忆＋间隔重复并成一台机器、三句话复述自评、复习队列跨节点混排、层内进度可视化、产出导向）；进一半 4 个（预先测试只留「先猜 1 题」、刻意练习只留「错题本」、Bloom 只用作题目 level 标签、双重编码本期用文字对比表顶替图）；**不做** 3 个（完整 FSRS、打卡/徽章/排行榜、20 小时速成话术与纯记忆型题库）
 - **推进表由日计划派生**（2026-12-10）：`buildWeeks` 必须先把节点按天分装（`hours` 小时/天），再把**相邻的 `daysPerWeek` 天并成一周**；周数 = `ceil(总天数 / 每周天数)`，**不是写死的 12 周**。「12 周」在界面上是**目标**，只在 `pace` 里以「按目标周数收工需要每天学多久」的形式出现。禁止为周表另写一套独立的按周装箱 —— 那会让同一份地图上「推进表」与「每日计划」给出互相矛盾的顺序与天数
 - **首页两块必须分区、不合并**（2026-12-10 用户拍板）：`#weeks-block`（往前看：这周推进什么）与 `#due-block`（往回看：学过的东西何时回炉）是两条轴，禁止合并成一个「今日任务」列表
-- **三个视图是套娃，而且界面上必须写清楚**（2026-12-10 用户反馈后立的规矩）：`beginner / advanced / career` 是**范围**，不是**阶段** —— 进阶完整包含入门那 20 个节点，面试与晋升完整包含进阶那 41 个。用户切到「面试与晋升」看见「AI 产品经理到底在做什么」会以为分类错了；那是页面没解释的锅，不是内容的锅。因此三件事必须做到：按钮文字带覆盖层数（`TRACK_SCOPE[t].button · span`，由 `tests/contracts.test.mjs` 钉住两个 html）、层头分「本档新增 / 前面档已有」、首页把「本档共 N 个、其中 M 个是本档新加的」算给用户看。**禁止**把某一档改成互斥子集 —— 面试前要靠这一档通盘复习，砍掉前面几层就废了它
+- **视图是互斥范围，另设一个「全图」总览**（2026-12-10 用户第二次反馈后拍板，**取代**原「三个视图是套娃」那条约定）：`beginner`＝第 1–2 层、`advanced`＝第 3–4 层、`career`＝第 5 层，三者**两两不相交，并集恰好是全部 5 层**；另设 `all`＝全 5 层，且是**默认**档位（打开首页不带参数就是它）。理由：用户原话「我如果是晋升，你就不需要把AI产品经理到底在做什么这一章节写进去」—— 面试前要通盘复习就用「全图」，不靠某一档隐含包含前面的层。契约在 `packages/contracts/index.mjs`：`VIEWS` / `VIEW_LAYER_RANGE` / `VIEW_DEFAULT` / `VIEW_SCOPE`，由 `tests/contracts.test.mjs`、`tests/db.test.mjs`、`tests/api.test.mjs` 与验收 `layerViews()` 四重钉住（两两不相交 / 并集 == 全图 / 层区间 / 按钮文字）。`f-role`（「AI 产品经理到底在做什么」）**只属于 `beginner`**，三个窄档都不该出现它。**禁止**再让某一档包含另一档的层
+- **视图参数只认 `view`，`track` 只作旧链接兼容**（2026-12-10）：服务端 `pickView()` 取 `view ?? track ?? VIEW_DEFAULT`，白名单外的值一律回落到 `VIEW_DEFAULT`；DOM 上的 `data-track` 属性名与 `TRACK_SCOPE`/`TRACK_MAX_ORDINAL` 均已删除，不得复活
 - **调度算法**用 `docs/learning-methods.md` §6 的 ease 版 MVP（`ease` 初始 2.5、答对乘 `ease`、答错当天 23:59 回炉）；`review_log` 攒到约 200 条后再评估是否升级 FSRS
 - **语言**：`resources` 表不新增 `lang` 列，语言只体现在 `resources.title` 前缀 `【中文】`/`【英文】`
 - **课程内容一律中文书写**（`node_lessons`、`node_questions`、`recap_checks` 面向读者的字段里不得出现英文长句；仓库名与专有名词可保留原文）——用户看不懂英文，英文内容等于不存在
@@ -84,6 +88,14 @@
   - 概念之间要有推进关系（看懂第 1 条才懂第 2 条），最后一条建议写「常见误解」
   - 单个节点正文 1200–1800 字，15 分钟读完为度
 - 每个节点至少 1 道 `apply` 或 `analyze` 级自测题；只到「记住」层的题不算达标
+- **每个节点 2 道客观题，问答题带一行「正确答案」**（2026-12-10 用户拍板：「题目最好是有正确答案」，并选了「两样都要」——客观题与问答题答案都做）：
+  - 客观题写在课文件的 `quiz`（排在 `questions` **之后**），每项 `{kind, q, options, answer, explain}`，落库到 `node_quiz`；`kind` 只有 `single`（4 个选项）与 `judge`（选项恒为 `['对','错']`）两种
+  - **客观题不带 `ordinal`**：序号＝数组位置（`insertLesson` 按 `i + 1` 落库）。自带 ordinal 就有两个来源，早晚对不上；验收 `layerQuiz()` 专门盯这条
+  - `answer` 是**下标**，必须与选项文本语义一致 —— 机器只能查越界与重复，**挪选项必须同步改 `answer`**（写 q3 时就真栽过：挪了选项却漏改下标，`answer=2` 指向了干扰项，反而「加深错误印象」）
+  - 单选答案位置必须散开（每个位置 ≥5 道），否则蒙对率就是 100%；判断题以「错」为主是**内容取向不是缺陷** —— 判断题的职责是反驳一句「常见误解」，写成送分题就白写了
+  - 问答题每题必须带 `answer_line`（30–60 字，一句话把答案说完），存在 `node_questions.answer_line`，折叠时也显示；正文里 `<b>正确答案</b>` 那一行要一眼能看见
+  - 作答落 `quiz_attempt`，错题本按**最后一次作答**判；界面回放上次作答时**不得禁用选项**，并要写明「再点一次可以重做」（否则第一遍答错的人永远翻不了身，错题本只进不出）
+  - **两处编辑面必须逐字一致**：`apps/api/seed/lessons/*.json` ↔ `node_quiz` / `node_questions`。改 JSON **必须重新导入**，验收 `layerQuiz()` 会逐行对账题干、答案下标、选项
 - **外部知识库原文的许可**（2026-12-10 用户拍板入库）：`wiki_docs` 的正文来自 `archlizheng/AIPM-Wiki`，许可 **CC BY-NC-SA 4.0（署名 / 非商用 / 相同方式共享）**。因此：
   - 来源与许可随行进表（`source` / `license` / `source_url`），**页面上必须显示署名与许可，并保留可点开的原文链接**（用户要求：内容站内读完，但原链接必须还在）
   - 本站只能是个人非商业用途；若要对外分发，含这些正文的衍生部分也必须以 CC BY-NC-SA 4.0 提供并署名

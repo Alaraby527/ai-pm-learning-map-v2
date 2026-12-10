@@ -3,11 +3,11 @@
  *
  * 这一页的原则是「老师，不是跳板」（AGENTS.md）：正文全部在站内，
  * 外链只出现在最后的「深入阅读」，而且必须写清看哪几节。
- * 七段结构：为什么学 / 核心概念 / 精选要点与出处 / 动手任务 / 产出物模板 /
- * 自测题 / 三句话复述，外加开头的「先猜一下」和结尾的复习打分。
+ * 结构：为什么学 / 核心概念 / 精选要点与出处 / 动手任务 / 产出物模板 /
+ * 自测题 / 客观题 / 三句话复述，外加开头的「先猜一下」和结尾的复习打分。
  */
 import {
-  STATUS_LABELS, STATUSES, QUESTION_LEVEL_LABELS, GRADE_LABELS, REVIEW_STATE_LABELS,
+  STATUS_LABELS, STATUSES, QUESTION_LEVEL_LABELS, GRADE_LABELS, REVIEW_STATE_LABELS, QUIZ_KIND_LABELS,
 } from '/contracts.js';
 
 const esc = (s) =>
@@ -164,6 +164,7 @@ function renderQuestions(questions) {
         <div class="qa-body">
           <details>
             <summary class="fold">想完了，看答案</summary>
+            <p class="answer-line"><b>正确答案</b>${esc(q.answer_line ?? '')}</p>
             <p>${esc(q.a)}</p>
             ${q.key_points?.length ? `<div class="keys">要点：${esc(q.key_points.join('；'))}</div>` : ''}
           </details>
@@ -171,6 +172,98 @@ function renderQuestions(questions) {
       </div>`
     )
     .join('');
+}
+
+const OPTION_KEYS = ['A', 'B', 'C', 'D', 'E'];
+
+/**
+ * ⑧ 客观题：点一下就判对错。
+ *
+ * 答案随 `/api/node` 一起下发（本地单人工具，把正确答案藏进网络请求里只是骗自己），
+ * 所以这里当场判，不为了看一个对错往返一趟；同时把这次作答 POST 回服务端，错题本要用。
+ */
+function renderQuiz(quiz) {
+  if (!quiz?.length) return '';
+  return quiz
+    .map(
+      (z) => `<div class="quiz" data-ordinal="${z.ordinal}" data-answer="${z.answer}">
+        <div class="quiz-head">
+          <span class="badge badge-soft">${esc(QUIZ_KIND_LABELS[z.kind] ?? z.kind)}</span>
+          <span class="qa-q">${esc(z.q)}</span>
+        </div>
+        <div class="quiz-body">
+          <div class="quiz-options">${z.options
+            .map(
+              (o, i) =>
+                `<button class="opt" type="button" data-i="${i}"><span class="opt-key">${
+                  OPTION_KEYS[i] ?? i + 1
+                }</span><span>${esc(o)}</span></button>`
+            )
+            .join('')}</div>
+          <div class="quiz-verdict" hidden></div>
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
+/** 把一个节点上的客观题接上点击。答过的题按当时的选择先画出来，刷新不该忘掉错过哪道。 */
+function bindQuiz(quiz, nodeId) {
+  const byOrdinal = new Map((quiz ?? []).map((z) => [z.ordinal, z]));
+  for (const box of document.querySelectorAll('.quiz')) {
+    const item = byOrdinal.get(Number(box.dataset.ordinal));
+    if (!item) continue;
+    for (const btn of box.querySelectorAll('.opt')) {
+      btn.addEventListener('click', () => answerQuiz(box, item, nodeId, Number(btn.dataset.i)));
+    }
+    if (item.lastChosen != null) paintQuiz(box, item, item.lastChosen, { replay: true });
+  }
+}
+
+/**
+ * @param replay 只看不回放。回放时**不能禁用选项** —— 错题本是按「最后一次作答」判的，
+ *   如果答过就锁死，第一遍答错的人在界面上永远翻不了身，错题本只进不出。
+ */
+function paintQuiz(box, item, chosen, { replay = false } = {}) {
+  for (const btn of box.querySelectorAll('.opt')) {
+    const i = Number(btn.dataset.i);
+    btn.classList.remove('right', 'wrong');
+    btn.disabled = !replay;
+    if (i === item.answer) btn.classList.add('right');
+    else if (i === chosen) btn.classList.add('wrong');
+  }
+  const verdict = box.querySelector('.quiz-verdict');
+  verdict.hidden = false;
+  const head =
+    chosen === item.answer
+      ? '<span class="ok">✓ 答对了</span>'
+      : `<span class="err">✗ 答错了，正确答案是 ${OPTION_KEYS[item.answer] ?? item.answer + 1}</span>`;
+  // 回放时把「可以重做」说出来：颜色标着的答案看起来很像已经定局，不说就没人会再点。
+  const tail = replay ? ' <span class="sub">（这是上次的作答，再点一次可以重做）</span>' : '';
+  verdict.innerHTML = `${head} ${esc(item.explain ?? '')}${tail}`;
+}
+
+async function answerQuiz(box, item, nodeId, chosen) {
+  if (box.dataset.locked) return;
+  box.dataset.locked = '1';
+  paintQuiz(box, item, chosen);
+
+  try {
+    const res = await fetch('/api/quiz/attempt', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nodeId, ordinal: item.ordinal, chosen }),
+    });
+    if (!res.ok) {
+      const e = await res.json().catch(() => ({}));
+      throw new Error(e.error ?? `HTTP ${res.status}`);
+    }
+  } catch (err) {
+    // 界面上的对错已经画出来了，那是我自己算的，仍然有效；存不上只影响错题本，如实说出来。
+    box
+      .querySelector('.quiz-verdict')
+      .insertAdjacentHTML('beforeend', ` <span class="err">（这次作答没存上：${esc(err.message)}）</span>`);
+  }
 }
 
 /** ⑦ 三句话复述：自己讲一遍 + 按判据自评，这是「学会」与「看懂」的分界线。 */
@@ -256,7 +349,7 @@ async function main() {
   // 所以再取一次地图把 id 换成标题；取不到就退回显示 id，不阻塞主内容。
   let titles = {};
   try {
-    const m = await fetch('/api/map?track=career');
+    const m = await fetch('/api/map?view=all');
     if (m.ok) {
       const body = await m.json();
       titles = Object.fromEntries(body.layers.flatMap((l) => l.nodes.map((n) => [n.id, n.title])));
@@ -285,7 +378,16 @@ async function main() {
         section('精选要点与出处', renderPoints(lesson.digest, urlOf)),
         section('动手任务', renderTask(lesson.task)),
         section('产出物模板', renderTemplate(node.id, lesson.template)),
-        section('自测题', renderQuestions(lesson.questions)),
+        section(
+          '自测题',
+          renderQuestions(lesson.questions),
+          '<p class="sub">答案就折在题目下面，第一行是「正确答案」那一句话 —— 先自己写，写完再对。</p>'
+        ),
+        section(
+          '客观题',
+          renderQuiz(lesson.quiz),
+          '<p class="sub">点一下就判对错，答错的会进错题本。</p>'
+        ),
         section('三句话复述', renderRecap(lesson, recap)),
         section('这次复习', renderReview(review)),
         section('深入阅读', renderDeepRead(lesson.deepRead, urlOf)),
@@ -332,6 +434,7 @@ async function main() {
   });
 
   bindLesson(node);
+  bindQuiz(lesson?.quiz, node.id);
 
   $('#prereqs').innerHTML = prereqs.length
     ? `<h2 class="section-title">先学这些</h2>

@@ -1,12 +1,14 @@
-import { TRACK_SCOPE, LAYER_IDS } from '/contracts.js';
+import { VIEW_SCOPE, VIEW_DEFAULT, VIEWS, LAYER_IDS } from '/contracts.js';
 import { validatePlanPayload } from '/contracts.js';
 
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+const params = new URLSearchParams(location.search);
+const requested = params.get('view') ?? params.get('track');
 const state = {
-  hours: Number(new URLSearchParams(location.search).get('hours') || 1.5),
-  track: new URLSearchParams(location.search).get('track') || 'career',
+  hours: Number(params.get('hours') || 1.5),
+  view: VIEWS.includes(requested) ? requested : VIEW_DEFAULT,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -27,9 +29,10 @@ function render(plan) {
       plan.totalDays > ceilDays
         ? ` 比「总时长 ÷ 每日时长」算出的 ${ceilDays} 天多 ${plan.totalDays - ceilDays} 天——节点是 40–90 分钟的整块、按依赖顺序不能拆开，有些天的容量装不满。`
         : '';
-    // 带上层数范围：三档是套娃，光写「面试与晋升」会让人以为这里只排了面试相关的节点。
-    const scope = TRACK_SCOPE[plan.track];
-    note.innerHTML = `共 ${plan.nodeCount} 个必学节点、${plan.totalMinutes} 分钟，按每天 ${(plan.capacity / 60).toFixed(1)} 小时切成 ${plan.totalDays} 天（${scope ? `${scope.button} · ${scope.span}` : plan.track}）。已完成 ${plan.doneCount} 个。${packNote}`;
+    // 带上层数范围：三档是**范围互斥**的，光写「面试与晋升」会让人以为这里排的是全部 48 个节点。
+    const scope = VIEW_SCOPE[plan.view];
+    const scopeText = scope ? `${scope.button} · ${scope.span}` : plan.view;
+    note.innerHTML = `共 ${plan.nodeCount} 个必学节点、${plan.totalMinutes} 分钟，按每天 ${(plan.capacity / 60).toFixed(1)} 小时切成 ${plan.totalDays} 天（${scopeText}）。已完成 ${plan.doneCount} 个。${packNote}`;
   }
 
   $('#plan').innerHTML = plan.days
@@ -60,13 +63,13 @@ function render(plan) {
 }
 
 async function load() {
-  const res = await fetch(`/api/plan?hours=${state.hours}&track=${state.track}`);
+  const res = await fetch(`/api/plan?hours=${state.hours}&view=${state.view}`);
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
   render(data);
   const url = new URL(location.href);
   url.searchParams.set('hours', String(state.hours));
-  url.searchParams.set('track', state.track);
+  url.searchParams.set('view', state.view);
   history.replaceState(null, '', url);
 }
 
@@ -74,17 +77,17 @@ function syncPressed() {
   document.querySelectorAll('[data-hours]').forEach((b) =>
     b.setAttribute('aria-pressed', String(Number(b.dataset.hours) === state.hours))
   );
-  document.querySelectorAll('[data-track]').forEach((b) =>
-    b.setAttribute('aria-pressed', String(b.dataset.track === state.track))
+  document.querySelectorAll('[data-view]').forEach((b) =>
+    b.setAttribute('aria-pressed', String(b.dataset.view === state.view))
   );
 }
 
 document.addEventListener('click', async (e) => {
   const h = e.target.closest('[data-hours]');
-  const t = e.target.closest('[data-track]');
+  const t = e.target.closest('[data-view]');
   if (!h && !t) return;
   if (h) state.hours = Number(h.dataset.hours);
-  if (t) state.track = t.dataset.track;
+  if (t) state.view = t.dataset.view;
   syncPressed();
   try {
     await load();
