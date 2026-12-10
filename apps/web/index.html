@@ -30,7 +30,7 @@
     <p class="mt-3 max-w-2xl text-ink-soft">五层能力、<b class="font-extrabold">{{nodeCount}}</b> 个学习节点，按依赖关系排出你明天该学什么。资源全部来自 GitHub，每天自动刷新 star 与活跃度——过期的东西会被标出来，而不是悄悄留在那里。</p>
 
     <!-- 统计块照 HyperUI 的 application/stats，改成方形描边 + 硬阴影 -->
-    <div class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+    <div class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <article class="border-2 border-ink bg-white p-4 shadow-hard-sm">
         <p class="text-xs font-bold tracking-wide text-muted uppercase">学习节点</p>
         <p class="mt-1 text-3xl font-extrabold tabular-nums" id="s-nodes">{{nodeCount}}</p>
@@ -55,6 +55,12 @@
         <p class="text-xs font-bold tracking-wide text-muted uppercase">上次同步</p>
         <p class="mt-1 text-lg font-extrabold tabular-nums" id="s-sync">{{syncedAt}}</p>
         <p class="text-xs text-muted">每天自动跑一次</p>
+      </article>
+      <article class="border-2 border-ink bg-white p-4 shadow-hard-sm">
+        <p class="text-xs font-bold tracking-wide text-muted uppercase">站内原文</p>
+        <p class="mt-1 text-3xl font-extrabold tabular-nums" id="s-wiki">{{wikiCount}}</p>
+        <p class="text-xs text-muted" id="s-wiki-note">{{wikiNote}}</p>
+        <button class="mt-1 border-2 border-ink bg-white px-2 py-1 text-xs font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="s-wiki-btn" aria-expanded="false" aria-controls="wiki-panel">核对更新</button>
       </article>
     </div>
   </div>
@@ -84,6 +90,17 @@
     </div>
     <p class="mt-2 text-sm text-ink-soft">「可能过时」= 仓库已被归档，或超过 365 天没有推送。<b class="font-bold">这不等于不能用</b>——经典材料的价值不会因为一年没人提交就消失。它的意思是：在你把它当成推荐转给别人之前，先自己确认一遍它还对不对得上现在的 AI 环境。</p>
     <div id="stale-list" class="mt-3"><p class="flex items-center gap-2 py-2 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在读取…</p></div>
+  </section>
+
+  <!-- 知识库新鲜度：站内原文和上游知识库比差在哪。和资源同步是两条独立的线，各有各的节奏 -->
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="wiki-panel" hidden>
+    <div class="flex flex-wrap items-center gap-3">
+      <h2 class="text-base font-extrabold">站内原文与上游的差别</h2>
+      <p class="text-xs text-muted" id="wiki-summary">正在核对…</p>
+      <button class="ml-auto border-2 border-ink bg-white px-2 py-1 text-xs font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="wiki-close">收起</button>
+    </div>
+    <p class="mt-2 border-2 border-hair bg-paper-2 px-3 py-2 text-sm text-ink-soft">知识库原文来自 <b class="font-bold">archlizheng/AIPM-Wiki</b>（CC BY-NC-SA 4.0）。这里比对的是「站内有多少篇、上游有多少篇」。<b class="font-bold">站内读得到的，才算你的学习材料</b>——上游新写的篇目不会自己跑进来，得按一下「拉进来」。只增不删：上游删掉的篇目只报出来，不会从站内移除，因为你可能正在读它。</p>
+    <div id="wiki-body" class="mt-3"></div>
   </section>
 
   <!-- 往前看：这一周该推进到哪。和下面的复习队列是两条轴，刻意分成两块，不合并成一个「今日任务」 -->

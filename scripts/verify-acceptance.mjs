@@ -14,7 +14,7 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDb } from '../apps/api/db.mjs';
+import { openDb, getUpstreamCheck } from '../apps/api/db.mjs';
 import { loadLessons } from '../apps/api/seed/lessons.mjs';
 import { NODES } from '../apps/api/seed/nodes.mjs';
 import { validateWeeksPayload } from '../packages/contracts/index.mjs';
@@ -50,6 +50,20 @@ function browserDom(path) {
 function check(layer, name, ok, detail = '') {
   results.push({ layer, name, ok, detail });
   if (!ok) failed += 1;
+}
+
+/**
+ * 每一层都包起来跑。实测出现过一次整脚本抛异常退出、连报告都没打出来的情况（未能复现）。
+ * 那种失败最没用：读者既看不到已经过了哪些，也不知道死在哪一层。
+ * 包成 FAIL 之后，报告照打，且能把栈顶那行摊在明面上。
+ */
+async function layer(name, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    const at = String(err.stack ?? '').split('\n')[1]?.trim() ?? '';
+    check(name, `这一层整体抛出异常，未跑完`, false, `${err.message}${at ? ` @ ${at}` : ''}`);
+  }
 }
 
 const get = async (path) => {
@@ -358,6 +372,76 @@ async function layerPage() {
   }
 }
 
+// ── 新鲜度一组：把「不会过时」变成看得见、点得动的东西 ─────────────────
+/**
+ * 用户最初的要求是「后续要能实时更新最新的内容，以便不会过时」。这一组守的就是那句话：
+ *   1. 打开首页不许等 GitHub —— 汇总只读本地。
+ *   2. 核对可以失败，但失败必须说出来，不许拿 0 冒充「上游一篇都没有」。
+ *   3. 只增不删 —— 上游删掉的篇目只报出来，绝不自动从站内移除（用户可能正在读它）。
+ *   4. 面板里要给出「现在不用管」这种明确结论，不能只甩一张差集表。
+ */
+async function layerFreshness() {
+  const db = openDb(DB_PATH);
+  const docs = db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c;
+  const unlinked = db
+    .prepare('SELECT COUNT(*) AS c FROM wiki_docs d WHERE NOT EXISTS (SELECT 1 FROM node_wiki w WHERE w.doc_id = d.id)')
+    .get().c;
+  const cols = db.prepare("SELECT name FROM pragma_table_info('wiki_upstream')").all().map((r) => r.name);
+  check('fresh', 'wiki_upstream 单行状态表存在', cols.length >= 5, cols.join(', ') || '表不存在，核对照不了面');
+
+  const t0 = Date.now();
+  const before = await get('/api/freshness');
+  const elapsed = Date.now() - t0;
+  const w0 = before.body?.wiki ?? {};
+  check('fresh', 'GET /api/freshness 返回新鲜度形状', before.status === 200 && typeof w0.fresh === 'boolean', `status=${before.status} fresh=${w0.fresh}`);
+  check('fresh', '汇总里的本地篇数 == 数据库', w0.local === docs, `api=${w0.local} db=${docs}`);
+  check('fresh', '汇总里的「没挂节点的原文」篇数 == 数据库', w0.unlinked === unlinked, `api=${w0.unlinked} db=${unlinked}`);
+  // 只读本地：一次 GitHub 往返在实测里要好几秒，这里给足余量，只要它明显不是网络往返
+  check('fresh', 'GET 汇总只读本地，不打 GitHub（打开首页不该等网络）', elapsed < 1500, `${elapsed}ms`);
+  check('fresh', '两份状态位都报出来（前端才知道什么时候该转圈）', before.body.checking === false && before.body.pulling === false, `checking=${before.body.checking} pulling=${before.body.pulling}`);
+
+  const res = await fetch(BASE + '/api/freshness/check', { method: 'POST' });
+  const after = await res.json();
+  const w = after.wiki ?? {};
+  const reached = typeof w.upstream === 'number';
+  check('fresh', 'POST /api/freshness/check 能核对上游，或如实报出失败', res.status === 200 && (reached || !!w.error), `status=${res.status} upstream=${w.upstream} error=${w.error ?? '无'}`);
+
+  const row = getUpstreamCheck(db);
+  check('fresh', '核对结果落库（页面刷新后仍显示上次核对时间）', !!row?.checkedAt, row ? `checkedAt=${row.checkedAt} sha=${row.sha}` : '没有落库');
+  if (reached) {
+    check('fresh', '站内与上游对齐（缺 0 篇）', w.missing.length === 0, `上游 ${w.upstream} 篇 / 站内 ${w.local} 篇 / 缺 ${w.missing.length} 篇`);
+    check('fresh', '差集为空时 fresh 为真', w.fresh === true, `fresh=${w.fresh}`);
+    check('fresh', '核对带上游提交 sha 与提交时间（判断「最后更新」靠证据不靠猜）', typeof w.commitAt === 'string' && w.sha?.length >= 7, `sha=${w.sha} commitAt=${w.commitAt}`);
+  } else {
+    skipped += 1;
+    results.push({ layer: 'fresh', name: '站内与上游对齐 / fresh 为真 / 带提交证据', skipped: true, detail: `本次取不到上游（${w.error}）` });
+  }
+
+  // 只增不删：这一条无论上游能不能连上都该成立
+  const stillThere = db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c;
+  check('fresh', '只增不删：核对不会从站内移除任何篇目', stillThere === docs, `核对前 ${docs} 篇 / 核对后 ${stillThere} 篇`);
+
+  // 拉取在无差异时必须是空操作，且返回的 added/failed 必须是数组（前端直接取 .length）
+  const pullRes = await fetch(BASE + '/api/wiki/pull', { method: 'POST' });
+  const pull = await pullRes.json();
+  check('fresh', '没有缺的篇目时拉取是空操作', pullRes.status === 200 && pull.total === 0, `total=${pull.total}`);
+  check('fresh', '拉取的 added / failed 永远是数组（前端拿它取 .length）', Array.isArray(pull.added) && Array.isArray(pull.failed), `added=${typeof pull.added} failed=${typeof pull.failed}`);
+  check('fresh', '无差异的拉取不动站内篇数', pull.wiki?.local === docs && db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c === docs, `api=${pull.wiki?.local} db=${docs}`);
+
+  const home = browserDom('/?freshness=1');
+  if (!home) {
+    skipped += 1;
+    results.push({ layer: 'fresh', name: '首页能看见新鲜度、能拉取', skipped: true, detail: '本机没有可用无头浏览器' });
+    return;
+  }
+  check('fresh', '首页有「站内原文」卡片、那行结论与核对按钮', /id="s-wiki"/.test(home) && /id="s-wiki-btn"/.test(home) && /与上游一致|上游多出|上游删了|还没核对过|上次核对没成功/.test(home), '');
+  check('fresh', '面板摊开后有五格事实', ['站内可读原文', '上游仓库', '有原文可读的学习节点', '没挂到任何节点的原文', '上次核对'].every((k) => home.includes(k)), '');
+  check('fresh', '面板给出「现在不用管」这种明确结论，而不是只甩一张差集表', home.includes('现在不用管') || /把上游多出的 \d+ 篇拉进来/.test(home), '');
+  check('fresh', '面板写明署名与许可，且说明「只增不删」', home.includes('CC BY-NC-SA') && home.includes('只增不删'), '');
+  const checkedShown = /（\d{4}\/\d{1,2}\/\d{1,2}）|上游最后更新/.test(home);
+  check('fresh', '面板显示「上游最后更新」到具体日期', checkedShown, '');
+}
+
 // ── 输出 ───────────────────────────────────────────────────────
 function report() {
   const line = '─'.repeat(96);
@@ -383,17 +467,18 @@ function report() {
   return failed === 0;
 }
 
-layerState();
-await layerContent();
-await layerLearn();
-await layerProvenance();
-await layerWiki();
-await layerPage();
+await layer('state', layerState);
+await layer('content', layerContent);
+await layer('learn', layerLearn);
+await layer('provenance', layerProvenance);
+await layer('wiki', layerWiki);
+await layer('fresh', layerFreshness);
+await layer('page', layerPage);
 process.exit(report() ? 0 : 1);
 
 
 /**
- * 知识库一组：197 篇外部原文（AIPM-Wiki，CC BY-NC-SA 4.0）。
+ * 知识库一组：215 篇外部原文（AIPM-Wiki，CC BY-NC-SA 4.0）。
  * 这一组里最要紧的不是「接口 200」，而是**署名与许可没丢**，以及**正文能在站内读完** ——
  * 这两条是用户拍板入库时明确要求的东西（原链接必须还在，但不许把学习推回外链）。
  */
@@ -469,10 +554,24 @@ async function layerWiki() {
   // 映射表与库不许脱钩：映射里写的 path 必须真有那一行（写了不存在的篇目 = 挂了个空链接）
   const mapMod = await import('../apps/api/seed/wiki-map.mjs');
   const known = new Set(db.prepare('SELECT path FROM wiki_docs').all().map((r) => r.path));
+  const notes = mapMod.WIKI_MAP_NOTES ?? {};
   const ghost = Object.keys(mapMod.WIKI_NODE_MAP ?? {}).filter((p) => !known.has(p));
-  const noNote = [...known].filter((p) => !(p in (mapMod.WIKI_MAP_NOTES ?? {})));
+  const noNote = [...known].filter((p) => !(p in notes));
   check('wiki', 'wiki-map 的 path 都对应库里的真篇目', ghost.length === 0, ghost.length ? `${ghost.length} 个：${ghost.slice(0, 3).join('、')}` : `${known.size} 个 path 全部对得上`);
-  check('wiki', '每篇原文都有映射说明（没有悄悄入库的黑户）', noNote.length === 0, noNote.length ? `${noNote.length} 篇没写说明：${noNote.slice(0, 3).join('、')}` : `${known.size} 篇全有说明`);
+  // 这条只在「挂到节点上的」篇目上成立，而不是全库：用户在页面上拉回来的新篇目默认不挂节点
+  // （新鲜度面板会把它们报成「没挂到节点的原文」），要求每篇都先有说明，等于让拉取功能自相矛盾。
+  // 真正要守的是「挂到学习路径上的，都必须有编辑写的说明」——不许有悄悄混进路线的黑户。
+  const linkedPaths = db
+    .prepare('SELECT DISTINCT d.path AS path FROM node_wiki w JOIN wiki_docs d ON d.id = w.doc_id')
+    .all()
+    .map((r) => r.path);
+  const blackSheep = linkedPaths.filter((p) => !(p in notes));
+  check(
+    'wiki',
+    '挂到节点上的原文都有编辑写的说明（不许有悄悄入库的黑户）',
+    blackSheep.length === 0,
+    blackSheep.length ? `${blackSheep.length} 篇无说明却被挂上：${blackSheep.slice(0, 3).join('、')}` : `${linkedPaths.length} 篇挂载全部有说明（另 ${noNote.length} 篇在库里未挂节点）`
+  );
   const busiest = db.prepare('SELECT node_id FROM node_wiki GROUP BY node_id ORDER BY COUNT(*) DESC LIMIT 1').get();
   if (busiest) {
     const node = await get('/api/node/' + encodeURIComponent(busiest.node_id));

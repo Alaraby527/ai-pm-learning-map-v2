@@ -106,3 +106,14 @@
 - [x] T75 **引用可读性闸门**（2026-12-10 事故后加）：验收脚本新增 `layerProvenance()`，逐份课核对 digest/deep_read 引用的原文真在库里可点开、deep_read 挂的仓库真在 `resources` 里。证据：故意把 `f-problem-framing` 已修好的引用改回不存在的篇目，闸门立刻变红，随即撤回（falsification 通过）
 - [x] T76 **知识库与上游对齐**：新增 `scripts/sync-wiki.mjs` 体检/补齐本地快照（走 GitHub contents API，`--write` 才落盘）；`import-wiki.mjs` 改为 UPSERT 并写入逐篇 `source`；补齐上游 18 篇 → **215 篇 / 799,638 字**入库。`wiki-map.mjs` 同步补 18 条映射与说明（NODE_MAP / MAP_NOTES 各 215 键，与快照双向零差异），重跑 `link-wiki.mjs` → 挂载 325 条、**48/48 节点都有原文可读**（补前 45/48，`a-agent-build`、`e-practice`、`f-prioritization` 三个核心节点站内读不到东西）。验收脚本再加 3 条（每节点都有原文 / 映射 path 都对得上 / 没有没写说明的黑户）→ 73/73
 - [x] T77 撤回一次误判的代价记录：`f-problem-framing` 曾因「本地 197 篇里搜不到」被判定为编造引用并整份改写，实际上游 200 OK、是快照不全。已还原该文件到 HEAD 并补齐快照；正确处置已写进 AGENTS.md（先排除「镜子不全」再谈编造）
+
+## 内容不会过时：新鲜度可见 + 一键拉取（2026-12-10，用户 m04409「待你决定」）
+用户原话：「待你决定 这里，我都不知道这个东西是干嘛的，有什么用，列给我我也不知道呀」——别再拿技术条目让用户选，由我决策、按「你得到什么」讲清楚。对应最初那条要求：m00001「后续需要能实时更新最新的内容，以便不会过时」。
+- [x] T78 起手调研：资源侧其实早就自动（`startSyncInBackground()` + 每小时心跳、阈值 20 小时、`POST /api/sync`、页面 `#btn-sync`），缺的只有知识库侧。结论写进决策：不重复造资源同步，只补知识库
+- [x] T79 `apps/api/github.mjs`：`request()` 拆 `once()` + 重试（仅网络错误/5xx/非 JSON，3 次、退避 300*i）；新增 `tree()`（一次拿全上游 .md 路径）、`latestCommit()`、`rawFile()`（contents 端点 + `Accept: application/vnd.github.raw`，因本机网络下 `raw.githubusercontent.com` 整片失败，18 篇只回来 4 篇）
+- [x] T80 `apps/api/db.mjs`：新增单行状态表 `wiki_upstream` + `getUpstreamCheck()` / `saveUpstreamCheck()`（UPSERT，失败也落库且 `upstream_count=NULL` 而非 0）。只加表、不动任何枚举
+- [x] T81 新建 `apps/api/wiki.mjs`：`checkUpstream`（差集 missing/removed，只增不删）、`checkIsFresh`（12 小时）、`pullMissing`（逐篇取回 + 渲染 + 写署名许可 + 单篇失败不中断 + 拉完立刻重核）、`linkNodes`（页面上拉取与命令行重挂走同一份实现，`scripts/link-wiki.mjs` 改为薄壳）、`freshnessSummary`（只读本地、不打网络）
+- [x] T82 三个端点 + 首屏：`GET /api/freshness`（只读）、`POST /api/freshness/check`、`POST /api/wiki/pull`（并发 409）；`startWikiCheckInBackground()` 启动时 + 每小时跑，**拉取绝不自动**；首页新增「站内原文」卡片（`#s-wiki` / `#s-wiki-note` / `#s-wiki-btn`）与 `#wiki-panel` 面板（五格事实 + 差集清单 + 「现在不用管。」的明确结论 + 拉取/重核按钮）
+- [x] T83 `tests/freshness.test.mjs` 12 条（差集正确性/上游失败留痕/文件树截断示警/只增不删/带署名许可/单篇失败不中断/无差异不发请求/两个端点）。**测试当场抓到一个真 bug**：`pullMissing` 在无差异时 `return { added: 0, ... }` 返回了数字，而端点与前端都按数组取 `.length` → 首屏拉取按钮会读到 `undefined`；已改为 `added: []`。`node --test` → **135/135**
+- [x] T84 三层验收新增 `layerFreshness()` 20 项（汇总只读本地且 1ms 返回、状态位、核对落库、与上游对齐、只增不删、无差异拉取是空操作且 `added/failed` 恒为数组、面板五格事实与「现在不用管」结论、署名许可）。顺手把 T76 那条「每篇原文都有映射说明」**放宽为「挂到节点上的原文都必须有说明」**——拉回来的新篇目默认不挂节点，原写法会让拉取功能自相矛盾。验收 **93/93 全过、0 跳过**
+- [x] T85 falsification 与端到端证据：① 验收脚本的 `added/failed 恒为数组` 那条在未重启的旧进程上直接变红（证明它真有效），重启后转绿；② `.run/test-pull.mjs` 在活库副本上删一篇 → 核对发现缺 1 → 拉回（1641 字、署名 `archlizheng/AIPM-Wiki（2026-12-10 直接取自上游仓库）`、许可 CC BY-NC-SA 4.0）→ 重挂 325 条、48/48；③ 真实浏览器路径：造缺口 → `?freshness=1` 面板显示「把上游多出的 1 篇拉进来」且卡片变「上游多出 1 篇」→ POST 拉取 → 面板转「现在不用管。」、卡片转「与上游一致」。证据图 `docs/evidence/v8-freshness-pull.png`

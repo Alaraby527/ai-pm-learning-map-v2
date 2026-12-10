@@ -779,6 +779,21 @@ CREATE TABLE IF NOT EXISTS node_wiki (
   PRIMARY KEY (node_id, doc_id)
 );
 CREATE INDEX IF NOT EXISTS idx_node_wiki_doc ON node_wiki(doc_id);
+-- 单行状态表：最近一次「上游知识库有没有变化」的核对结果。
+-- 为什么要有它：核对要打 GitHub，不能每次开首页都打一次；把结果落库才能在页面上
+-- 显示「上次核对于 X、上游多出 N 篇」并支持「打开就看得见，不用记命令」。
+-- missing_json / removed_json 里是相对 docs/ 的路径数组。
+CREATE TABLE IF NOT EXISTS wiki_upstream (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  checked_at TEXT NOT NULL,
+  sha TEXT,
+  commit_at TEXT,
+  upstream_count INTEGER,
+  local_count INTEGER,
+  missing_json TEXT NOT NULL DEFAULT '[]',
+  removed_json TEXT NOT NULL DEFAULT '[]',
+  error TEXT
+);
 `;
 const wikiReady = new WeakSet();
 function ensureWiki(db) {
@@ -794,6 +809,53 @@ export function countWikiRows(db) {
     wiki_docs: db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c,
     node_wiki: db.prepare('SELECT COUNT(*) AS c FROM node_wiki').get().c,
   };
+}
+
+/** 读最近一次上游核对结果；从没核对过返回 null（页面据此显示「还没核对过」）。 */
+export function getUpstreamCheck(db) {
+  ensureWiki(db);
+  const row = db.prepare('SELECT * FROM wiki_upstream WHERE id = 1').get();
+  if (!row) return null;
+  const parse = (s) => {
+    try {
+      const v = JSON.parse(s ?? '[]');
+      return Array.isArray(v) ? v : [];
+    } catch {
+      return [];
+    }
+  };
+  return {
+    checkedAt: row.checked_at,
+    sha: row.sha,
+    commitAt: row.commit_at,
+    upstreamCount: row.upstream_count,
+    localCount: row.local_count,
+    missing: parse(row.missing_json),
+    removed: parse(row.removed_json),
+    error: row.error,
+  };
+}
+
+/** 写最近一次上游核对结果（单行，覆盖）。error 非空也要落库：把失败也显示出来比假装成功好。 */
+export function saveUpstreamCheck(db, r) {
+  ensureWiki(db);
+  db.prepare(
+    `INSERT INTO wiki_upstream (id, checked_at, sha, commit_at, upstream_count, local_count, missing_json, removed_json, error)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       checked_at = excluded.checked_at, sha = excluded.sha, commit_at = excluded.commit_at,
+       upstream_count = excluded.upstream_count, local_count = excluded.local_count,
+       missing_json = excluded.missing_json, removed_json = excluded.removed_json, error = excluded.error`
+  ).run(
+    r.checkedAt,
+    r.sha ?? null,
+    r.commitAt ?? null,
+    r.upstreamCount ?? null,
+    r.localCount ?? null,
+    JSON.stringify(r.missing ?? []),
+    JSON.stringify(r.removed ?? []),
+    r.error ?? null
+  );
 }
 
 export function listWikiSections(db) {

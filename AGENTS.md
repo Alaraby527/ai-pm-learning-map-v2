@@ -42,6 +42,7 @@
 - 复习日志：`review_log(id, node_id, grade, state_before, interval_before, at)`
 - 知识库原文（2026-12-10 新增）：`wiki_docs(id, path, section, title, chars, source, license, source_url, markdown, html, imported_at)`
 - 节点原文映射：`node_wiki(node_id, doc_id, note)`
+- 上游核对状态（2026-12-10 新增，单行表，`id` 恒为 1）：`wiki_upstream(id, checked_at, sha, commit_at, upstream_count, local_count, missing_json, removed_json, error)`
 
 ### 状态枚举（不得新增取值，不得改名）
 - `nodes.depth`：`core` | `optional`
@@ -90,3 +91,11 @@
   - **库容是 215 篇，且必须与上游对齐**（2026-12-10）：本地快照 `.run/ref-aipm-map/data/vendor/wiki.json` 原先只有 197 篇，是从第三方镜像打包数据里带的**子集**，上游 `archlizheng/AIPM-Wiki` 实为 215 篇。跑 `node scripts/sync-wiki.mjs` 体检缺哪几篇，`--write` 补齐后必须再跑 `scripts/import-wiki.mjs`，并回到 `wiki-map.mjs` 给新篇目补映射与说明（`link-wiki.mjs` 会重建 `node_wiki`）
   - **课程里的引用必须在站内读得到**（2026-12-10，事故后立的规矩）：`digest`/`deep_read` 指责某篇原文时，那篇必须真在 `wiki_docs` 里；挂一篇本站没有、用户点不进去的文档，等于把学习推回外链，违反「节点页是老师」。验收脚本 `layerProvenance()` 盯着这条：引用里的 `.md` 路径要能对上 `wiki_docs.path`，按篇目名引用的要能唯一命中 `wiki_docs.title`，`deep_read` 挂的仓库要在 `resources.full_name` 里
   - **查引用真假要问上游，不能只问本地那面镜子**：当初 `f-problem-framing` 引用 `docs/02-pm-skills/prd-and-design/ai-demand-discovery.md`，在本地 197 篇里搜不到，被误判成「编造引用」并把整份课改掉了；实际上游 200 OK，那是真文档，是**本地快照不全**。正确动作是补齐快照，不是改引用。凡「引用对不上」的告警，先跑 `scripts/sync-wiki.mjs` 排除「镜子不全」，再谈编造
+- **内容不会过时：核对自动、拉取手动**（2026-12-10，用户原始要求「后续需要能实时更新最新的内容，以便不会过时」）。`apps/api/wiki.mjs` 是这条的实现，规矩如下：
+  - **核对（只读上游差集）可以自动**：`startWikiCheckInBackground()` 在服务启动时跑一次，之后随每小时的心跳一起跑；`CHECK_MAX_AGE_HOURS = 12` 内已核对过就不重复打 GitHub
+  - **拉取（改变站内学习材料）绝不自动**：只能由人在页面上按「把上游多出的 N 篇拉进来」，或显式 POST `/api/wiki/pull`。理由：拉进来的新篇目会改变用户正在读的东西，不能在他不知情时发生
+  - **只增不删**：上游删掉的篇目只进 `removed` 报出来，**永远不自动从 `wiki_docs` 移除** —— 用户可能正在读它
+  - **失败也要留痕**：核对照样落库，`upstream_count` 写 `NULL` 而不是 `0`（0 会被读成「上游一篇都没有」）；页面上必须把失败显示出来
+  - `GET /api/freshness` **只读本地、不打网络**（打开首页不许等 GitHub），只有 `POST /api/freshness/check` 才打
+  - 拉回来的新篇目**默认不挂节点**，新鲜度里的 `unlinked` 会报出来；挂节点是编辑决策，走 `wiki-map.mjs` + `scripts/link-wiki.mjs`。因此「挂到节点上的原文都必须有编辑写的说明」这条只对**已挂载**的篇目成立，不要求全库 —— 否则拉取功能自相矛盾
+  - 资源侧（`resources`）本来就是自动的：`startSyncInBackground()` + 每小时心跳，阈值 20 小时；这条早于知识库侧存在，别把两边混为一谈

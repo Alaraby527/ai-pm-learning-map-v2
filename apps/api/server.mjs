@@ -12,10 +12,12 @@ import {
   listSyncRuns, lastSyncRun, initDb,
   getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr,
   searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows,
+  getUpstreamCheck,
 } from './db.mjs';
 import { buildPlan, buildWeeks } from './plan.mjs';
 import { makeClient } from './github.mjs';
 import { runMetadataSync, runDiscovery, needsSync } from './sync.mjs';
+import { checkUpstream, checkIsFresh, pullMissing, linkNodes, freshnessSummary } from './wiki.mjs';
 import { isStatus, isTrack, TRACK_MAX_ORDINAL } from '../../packages/contracts/index.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -36,6 +38,11 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
   // 那会把同一批仓库抓两次、把配额烧成两倍。
   const syncLocks = { metadata: false, discovery: false };
   const anySyncing = () => syncLocks.metadata || syncLocks.discovery;
+
+  // 知识库新鲜度也有自己的锁：核对（便宜，可以自动跑）和拉取（逐篇下载，只能手点）分开，
+  // 但两者都会写 wiki_docs / wiki_upstream，所以拉取期间不许有第二个核对插进来。
+  let wikiLock = false;
+  let pullLock = false;
 
   const json = (res, code, body) => {
     const payload = JSON.stringify(body);
@@ -75,6 +82,16 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       req.on('error', reject);
     });
 
+  /** 首屏那行字：把「和上游比差在哪」压成一句话，页面不必等 JS 才知道自己新不新。 */
+  function wikiNote(w) {
+    if (!w) return '正在核对上游…';
+    if (w.error) return '上次核对没成功';
+    if (w.upstream == null) return '还没核对过上游';
+    if (w.missing.length) return `上游多出 ${w.missing.length} 篇`;
+    if (w.removed.length) return `上游删了 ${w.removed.length} 篇`;
+    return '与上游一致';
+  }
+
   async function renderPage(res, file, boot) {
     let html = await readFile(join(WEB_ROOT, file), 'utf8');
     html = html.replace('__BOOT_JSON__', JSON.stringify(boot));
@@ -83,6 +100,8 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
     html = html.replaceAll('{{doneCount}}', String(boot.stats.doneCount));
     html = html.replaceAll('{{staleCount}}', String(boot.stats.staleCount));
     html = html.replaceAll('{{syncedAt}}', boot.syncedAt ? new Date(boot.syncedAt).toLocaleString('zh-CN') : '尚未同步');
+    html = html.replaceAll('{{wikiCount}}', String(boot.wiki?.local ?? 0));
+    html = html.replaceAll('{{wikiNote}}', boot.wikiNote ?? '正在核对上游…');
     res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' });
     res.end(html);
   }
@@ -288,6 +307,41 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       return json(res, 200, { doc });
     }
 
+    // 新鲜度汇总：只读本地，不发网络请求（开首页不该等 GitHub）。
+    if (pathname === '/api/freshness' && req.method === 'GET') {
+      return json(res, 200, { ...freshnessSummary(db), checking: wikiLock, pulling: pullLock });
+    }
+
+    // 核对上游有没有新篇目。打 2 次 GitHub，便宜，可以反复点。
+    if (pathname === '/api/freshness/check' && req.method === 'POST') {
+      if (wikiLock) return json(res, 409, { error: '已有核对任务进行中' });
+      wikiLock = true;
+      try {
+        await checkUpstream(db, client, { now: new Date() });
+        return json(res, 200, { ok: true, ...freshnessSummary(db) });
+      } catch (err) {
+        return json(res, 500, { ok: false, error: err.message });
+      } finally {
+        wikiLock = false;
+      }
+    }
+
+    // 把上游多出来的篇目拉进站内。要逐篇下载正文，只能由人按一下。
+    if (pathname === '/api/wiki/pull' && req.method === 'POST') {
+      if (pullLock) return json(res, 409, { error: '已有拉取任务进行中' });
+      pullLock = true;
+      try {
+        const result = await pullMissing(db, client, { now: new Date(), log });
+        // 拉完重挂一次：新篇目里凡是 wiki-map 已经写好的，立刻就能在学习节点上读到
+        const linked = await linkNodes(db);
+        return json(res, 200, { ok: true, ...result, linked: linked.linked, ...freshnessSummary(db) });
+      } catch (err) {
+        return json(res, 500, { ok: false, error: err.message });
+      } finally {
+        pullLock = false;
+      }
+    }
+
     return json(res, 404, { error: '接口不存在' });
   }
 
@@ -297,12 +351,15 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
 
       if (url.pathname === '/' || url.pathname === '/index.html') {
+        const wiki = freshnessSummary(db).wiki;
         return await renderPage(res, 'index.html', {
           stats: getStats(db, { maxOrdinal: 5 }),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,
           now: new Date().toISOString(),
           dueCount: countLearnRows(db).due_today,
           reviewItems: listDueReviews(db, { limit: 3 }),
+          wiki,
+          wikiNote: wikiNote(wiki),
         });
       }
       if (url.pathname === '/contracts.js') {
@@ -362,16 +419,47 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
     return started;
   }
 
-  return { server, db, log, startSyncInBackground };
+  /**
+   * 知识库新鲜度：启动时顺手核一次，之后由调用方按小时轮询。
+   *
+   * 只核对、不自动拉取 —— 拉取会往站内塞新内容，属于「改变你的学习材料」，必须由人按一下。
+   * 核对只要 2 次 GitHub 调用（文件树 + 最新提交），代价小到可以自动跑。
+   */
+  function startWikiCheckInBackground() {
+    if (wikiLock || pullLock) return false;
+    if (checkIsFresh(getUpstreamCheck(db))) return false;
+    wikiLock = true;
+    log('[wiki] 距上次核对上游超过阈值，已在后台核对知识库…');
+    checkUpstream(db, client, { now: new Date() })
+      .then((r) => {
+        const gap = (r.missing?.length ?? 0) + (r.removed?.length ?? 0);
+        log(
+          r.error
+            ? `[wiki] 核对失败：${r.error}`
+            : `[wiki] 完成：上游 ${r.upstreamCount} 篇，站内 ${r.localCount} 篇，差集 ${gap} 篇${gap ? '（打开首页可以一键拉进来）' : ''}`
+        );
+      })
+      .catch((err) => log(`[wiki] 核对失败：${err.message}`))
+      .finally(() => {
+        wikiLock = false;
+      });
+    return true;
+  }
+
+  return { server, db, log, startSyncInBackground, startWikiCheckInBackground };
 }
 
 export async function startServer({ port = Number(process.env.PORT ?? 4317), host = '127.0.0.1', ...opts } = {}) {
   const app = createApp(opts);
   const client = opts.client ?? makeClient();
   app.startSyncInBackground();
+  app.startWikiCheckInBackground();
 
-  // 常驻进程每小时检查一次，是否到了该同步的时间点由 needsSync 决定。
-  const timer = setInterval(() => app.startSyncInBackground(), 3600 * 1000);
+  // 常驻进程每小时检查一次，是否到了该同步的时间点由 needsSync / checkIsFresh 决定。
+  const timer = setInterval(() => {
+    app.startSyncInBackground();
+    app.startWikiCheckInBackground();
+  }, 3600 * 1000);
   timer.unref?.();
 
   await new Promise((resolve) => app.server.listen(port, host, resolve));

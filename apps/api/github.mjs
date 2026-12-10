@@ -24,13 +24,19 @@ export function makeClient({ token = process.env.GITHUB_TOKEN, fetchImpl = globa
   if (token) headers.Authorization = `Bearer ${token}`;
 
   let lastRateLimit = null;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  async function request(path) {
+  /**
+   * 单次 HTTP。网络抖动在这个环境下是常态（曾有整轮同步被一次 ECONNRESET 打挂），
+   * 所以 request() 里统一带重试 —— 但**只在「重试可能改变结果」的情况下重试**：
+   * 网络错误、5xx。404 和 403/429 立刻返回，重试只会浪费配额。
+   */
+  async function once(path, { accept, raw } = {}) {
     let res;
     try {
-      res = await fetchImpl(`${API}${path}`, { headers });
+      res = await fetchImpl(`${API}${path}`, { headers: accept ? { ...headers, Accept: accept } : headers });
     } catch (err) {
-      return { ok: false, status: 0, error: `网络错误：${err.message}` };
+      return { ok: false, status: 0, error: `网络错误：${err.message}`, retryable: true };
     }
 
     const remaining = res.headers?.get?.('x-ratelimit-remaining');
@@ -55,16 +61,37 @@ export function makeClient({ token = process.env.GITHUB_TOKEN, fetchImpl = globa
         const hint = lastRateLimit?.resetAt ? `，配额重置时间 ${lastRateLimit.resetAt}` : '';
         return { ok: false, status: res.status, error: `触发限流${hint}：${body || 'rate limited'}`, rateLimited: true };
       }
+      if (res.status >= 500) return { ok: false, status: res.status, error: `HTTP ${res.status}：${body || '服务端错误'}`, retryable: true };
       return { ok: false, status: res.status, error: `HTTP ${res.status}：${body || '未知错误'}` };
+    }
+
+    // raw 模式直接给文本（知识库原文走这条），其余走 JSON
+    if (raw) {
+      try {
+        return { ok: true, status: res.status, text: await res.text() };
+      } catch (err) {
+        return { ok: false, status: res.status, error: `读取正文失败：${err.message}`, retryable: true };
+      }
     }
 
     let data;
     try {
       data = await res.json();
     } catch {
-      return { ok: false, status: res.status, error: '响应不是合法 JSON' };
+      return { ok: false, status: res.status, error: '响应不是合法 JSON', retryable: true };
     }
     return { ok: true, status: res.status, data };
+  }
+
+  async function request(path, opts = {}) {
+    const tries = opts.tries ?? 3;
+    let last;
+    for (let i = 1; i <= tries; i += 1) {
+      last = await once(path, opts);
+      if (last.ok || !last.retryable) return last;
+      if (i < tries) await sleep(300 * i);
+    }
+    return last;
   }
 
   return {
@@ -92,6 +119,45 @@ export function makeClient({ token = process.env.GITHUB_TOKEN, fetchImpl = globa
           forks: d.forks_count ?? 0,
         },
       };
+    },
+
+    /**
+     * 仓库某个分支的完整文件树（一条请求拿全，recursive=1）。
+     * 知识库核对靠这个：一次调用就能拿到上游全部 .md 路径，跟本地做差集。
+     * 注意 GitHub 对超大仓库会截断（truncated:true），调用方要知道自己拿到的是不是全量。
+     */
+    async tree(fullName, branch = 'main') {
+      const r = await request(`/repos/${fullName}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+      if (!r.ok) return r;
+      const blobs = (r.data.tree ?? []).filter((n) => n.type === 'blob').map((n) => n.path);
+      return { ok: true, data: { paths: blobs, truncated: Boolean(r.data.truncated) } };
+    },
+
+    /** 分支最新一次提交：用来判断「上游到底动过没有」，比逐个比文件便宜。 */
+    async latestCommit(fullName, branch = 'main') {
+      const r = await request(`/repos/${fullName}/commits/${encodeURIComponent(branch)}`);
+      if (!r.ok) return r;
+      return {
+        ok: true,
+        data: {
+          sha: r.data.sha ?? null,
+          commitAt: r.data.commit?.committer?.date ?? r.data.commit?.author?.date ?? null,
+          message: (r.data.commit?.message ?? '').split('\n')[0],
+        },
+      };
+    },
+
+    /**
+     * 取单个文件的原文。走 contents 端点而不是 raw.githubusercontent.com：
+     * 后者在这个网络环境下会整片 `fetch failed`（实测 18 篇只回来 4 篇），前者稳定。
+     */
+    async rawFile(fullName, path, ref = 'main') {
+      const r = await request(`/repos/${fullName}/contents/${path}?ref=${encodeURIComponent(ref)}`, {
+        accept: 'application/vnd.github.raw',
+        raw: true,
+      });
+      if (!r.ok) return r;
+      return { ok: true, text: r.text };
     },
 
     /** GitHub 搜索：按 star 与更新时间排序，限制返回条数。 */

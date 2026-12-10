@@ -9,6 +9,9 @@ const state = {
   syncing: false,
   staleOpen: false,
   staleItems: null,
+  wiki: null,
+  wikiOpen: false,
+  wikiBusy: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -94,6 +97,188 @@ async function toggleStale() {
     renderStale();
   } catch (err) {
     $('#stale-list').innerHTML = `<p class="muted-row err">读取失败：${esc(err.message)}</p>`;
+  }
+}
+
+// ── 站内原文的新鲜度 ─────────────────────────────────────────────────
+// 为什么要有这块：资源那侧的 star / 推送时间本来就有每天自动同步，但**原文这一侧**
+// 一直是手动脚本。用户的原话是「后续需要能实时更新最新的内容，以便不会过时」——
+// 看不到「我读的东西是不是最新的」，就等于没有这个能力。
+// 这里刻意把「核对」（便宜，2 次 GitHub 调用，可自动）和「拉取」（逐篇下载，会改变你的
+// 学习材料）分成两个动作：拉取必须人按一下，否则站内内容会在你不知情时变样。
+
+function relTime(iso) {
+  if (!iso) return '从没核对过';
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return '从没核对过';
+  const mins = Math.round((Date.now() - t) / 60000);
+  if (mins < 1) return '刚刚核对过';
+  if (mins < 60) return `${mins} 分钟前核对过`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} 小时前核对过`;
+  return `${Math.round(hours / 24)} 天前核对过`;
+}
+
+function wikiHeadline(w) {
+  if (!w) return '正在核对上游…';
+  if (w.error) return '上次核对没成功';
+  if (w.upstream == null) return '还没核对过上游';
+  if (w.missing.length) return `上游多出 ${w.missing.length} 篇`;
+  if (w.removed.length) return `上游删了 ${w.removed.length} 篇`;
+  return '与上游一致';
+}
+
+function renderWikiCard() {
+  const w = state.wiki;
+  if (!w) return;
+  $('#s-wiki').textContent = w.local;
+  // 卡片上这行字就是「我读的东西新不新」的答案。有差异时变红底，让它是自己跳出来的，
+  // 而不是等用户想起去点按钮。
+  const note = $('#s-wiki-note');
+  note.textContent = wikiHeadline(w);
+  note.classList.toggle('text-warn', w.missing.length > 0 && !w.error);
+  note.classList.toggle('font-bold', w.missing.length > 0 && !w.error);
+  $('#s-wiki-btn').textContent = w.missing.length ? `看看是哪 ${w.missing.length} 篇` : '核对更新';
+}
+
+function wikiList(title, paths, note) {
+  if (!paths.length) return '';
+  return `<div class="mt-3">
+    <p class="text-xs font-extrabold">${esc(title)}（${paths.length}）</p>
+    <p class="mt-1 text-[11px] text-muted">${esc(note)}</p>
+    <ul class="mt-1 flex flex-col gap-0.5">${paths
+      .slice(0, 30)
+      .map((p) => `<li class="text-[11px] break-all text-ink-soft"><code>${esc(p)}</code></li>`)
+      .join('')}</ul>
+    ${paths.length > 30 ? `<p class="mt-1 text-[11px] text-muted">…还有 ${paths.length - 30} 篇</p>` : ''}
+  </div>`;
+}
+
+function renderWikiPanel() {
+  const w = state.wiki;
+  const body = $('#wiki-body');
+  if (!w) {
+    body.innerHTML = '<p class="muted-row"><span class="loading loading-spinner loading-sm"></span>正在读取…</p>';
+    return;
+  }
+  $('#wiki-summary').textContent = `${relTime(w.checkedAt)}${w.commitAt ? ` · 上游最后更新 ${dateOnly(w.commitAt)}` : ''}`;
+
+  const rows = [
+    ['站内可读原文', `${w.local} 篇`],
+    ['上游仓库', w.upstream == null ? '未知' : `${w.upstream} 篇`],
+    ['有原文可读的学习节点', `${w.linkedNodes} / ${w.totalNodes}`],
+    ['没挂到任何节点的原文', `${w.unlinked} 篇`],
+    ['上次核对', relTime(w.checkedAt)],
+  ];
+
+  const err = w.error ? `<p class="mt-2 border-2 border-warn bg-warn-bg px-3 py-2 text-sm text-warn">核对有问题：${esc(w.error)}</p>` : '';
+
+  // 差集为空 = 真的没事可做。这里必须给出「不用管」的明确结论，否则用户会一直怀疑漏了什么。
+  const rerun = '<button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="wiki-recheck">重新核对上游</button>';
+  const verdict = !w.missing.length && !w.removed.length
+    ? `<div class="mt-3 flex flex-wrap items-center gap-2">
+         <p class="border-2 border-hair bg-paper-2 px-3 py-2 text-sm text-ink-soft"><b class="font-bold">现在不用管。</b>站内原文和上游一致，你读到的是最新的。</p>
+         ${rerun}
+       </div>`
+    : `<div class="mt-3 flex flex-wrap items-center gap-2">
+         <button class="border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none disabled:opacity-50" id="wiki-pull">把上游多出的 ${w.missing.length} 篇拉进来</button>
+         ${rerun}
+       </div>
+       <p class="mt-1 text-[11px] text-muted" id="wiki-pull-note">拉完它们会出现在「知识库」页；已经写好节点归属的，会立刻出现在对应学习节点上。</p>`;
+
+  body.innerHTML = `
+    <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      ${rows
+        .map(
+          ([k, v]) => `<div class="border-2 border-hair bg-white px-3 py-2">
+            <p class="text-[11px] font-bold tracking-wide text-muted uppercase">${esc(k)}</p>
+            <p class="mt-0.5 text-sm font-extrabold tabular-nums">${esc(v)}</p>
+          </div>`
+        )
+        .join('')}
+    </div>
+    ${err}
+    ${verdict}
+    ${wikiList('上游有、站内还没有', w.missing, '这些还没进站内，现在读不到 —— 按上面的按钮拉进来。')}
+    ${wikiList('上游删了、站内还留着', w.removed, '只报出来，不自动删 —— 你可能正在读它。')}`;
+
+  const pull = $('#wiki-pull');
+  if (pull) pull.addEventListener('click', pullWiki);
+  $('#wiki-recheck').addEventListener('click', checkWiki);
+}
+
+async function loadFreshness() {
+  try {
+    const res = await fetch('/api/freshness');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.wiki = (await res.json()).wiki;
+    renderWikiCard();
+    if (state.wikiOpen) renderWikiPanel();
+  } catch (err) {
+    const note = $('#s-wiki-note');
+    if (note) note.textContent = `读取失败：${err.message}`;
+  }
+}
+
+async function toggleWiki() {
+  const panel = $('#wiki-panel');
+  state.wikiOpen = !state.wikiOpen;
+  $('#s-wiki-btn').setAttribute('aria-expanded', String(state.wikiOpen));
+  panel.hidden = !state.wikiOpen;
+  if (!state.wikiOpen) return;
+  renderWikiPanel();
+}
+
+/** 卡片上的按钮：先真的核对一次，再展开明细。核对只读 GitHub，不会改动站内内容。 */
+async function checkAndOpenWiki() {
+  if (!state.wikiOpen) await toggleWiki();
+  await checkWiki();
+}
+
+/** 手动核对一次：核对的代价是 2 次 GitHub 调用，所以允许反复点。 */
+async function checkWiki() {
+  if (state.wikiBusy) return;
+  const btn = $('#s-wiki-btn');
+  state.wikiBusy = true;
+  btn.disabled = true;
+  btn.textContent = '核对中…';
+  try {
+    const res = await fetch('/api/freshness/check', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? '核对失败');
+    state.wiki = data.wiki;
+    renderWikiCard();
+    if (state.wikiOpen) renderWikiPanel();
+  } catch (err) {
+    btn.textContent = `核对失败：${err.message}`;
+  } finally {
+    state.wikiBusy = false;
+    btn.disabled = false;
+  }
+}
+
+/** 拉取：会往站内塞新内容，所以只有在核对过、且真的有差异时才被调用。 */
+async function pullWiki() {
+  const btn = $('#wiki-pull');
+  if (!btn || state.wikiBusy) return;
+  const note = $('#wiki-pull-note');
+  state.wikiBusy = true;
+  btn.disabled = true;
+  btn.textContent = '正在逐篇取回…';
+  try {
+    const res = await fetch('/api/wiki/pull', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? '拉取失败');
+    state.wiki = data.wiki;
+    renderWikiCard();
+    renderWikiPanel();
+    if (note) note.textContent = `已取回 ${data.added.length} 篇${data.failed.length ? `，${data.failed.length} 篇失败（再按一次会重试）` : ''}。`;
+  } catch (err) {
+    if (note) note.textContent = `拉取失败：${err.message}`;
+    btn.disabled = false;
+    btn.textContent = '重试';
+  } finally {
+    state.wikiBusy = false;
   }
 }
 
@@ -228,6 +413,9 @@ function bindEvents() {
 
   $('#s-stale-btn').addEventListener('click', toggleStale);
   $('#stale-close').addEventListener('click', toggleStale);
+
+  $('#s-wiki-btn').addEventListener('click', checkAndOpenWiki);
+  $('#wiki-close').addEventListener('click', toggleWiki);
 
   $('#btn-sync').addEventListener('click', async () => {
     if (state.syncing) return;
@@ -376,13 +564,19 @@ async function loadDue() {
 (async function main() {
   // 先绑事件再加载数据：这样即使首屏请求失败，视图切换、同步按钮、过时抽屉、重试都还是活的。
   bindEvents();
+  const params = new URLSearchParams(location.search);
   try {
     await loadMap();
-    if (new URLSearchParams(location.search).get('stale') === '1') await toggleStale();
+    if (params.get('stale') === '1') await toggleStale();
   } catch (err) {
     showError(err.message);
     console.error(err);
   }
+  // 新鲜度单独拉：它只读本地库，不该被地图请求的失败拖下水，也不该拖慢地图
+  await loadFreshness();
+  // ?freshness=1 直接把面板摊开。给验收脚本用：无头浏览器点不了按钮，只能靠参数进这一屏，
+  // 否则「面板里到底写了什么」永远只有人肉点过才算测过。
+  if (params.get('freshness') === '1') await toggleWiki();
   await reloadWeeks();
   try {
     await loadDue();
