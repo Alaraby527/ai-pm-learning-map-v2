@@ -23,6 +23,26 @@ export const REVIEW_STATES = Object.freeze(['new', 'learning', 'review', 'relear
 export const REVIEW_GRADES = Object.freeze([0, 1, 2, 3]);
 
 /**
+ * 候选池的「用法」——这条仓库该怎么用，而不是它有多好。
+ *
+ * 2026-12-13 用户指出候选池「全部是英文名，我没法判断这个是干嘛的、对我有什么意义」。
+ * 得分 0.998 和 0.997 的差别对他毫无意义，「跟着学」和「当索引查」的差别才是决定性的。
+ * 注意：这跟上面的 `ROLES`（节点资源的 required/optional）是两件事，别混。
+ */
+export const CANDIDATE_USES = Object.freeze(['learn', 'tool', 'ref', 'skip']);
+
+export const CANDIDATE_USE_LABELS = Object.freeze({
+  learn: '跟着学',
+  tool: '当工具用',
+  ref: '当索引查',
+  skip: '跟你无关',
+});
+
+export function isCandidateUse(v) {
+  return CANDIDATE_USES.includes(v);
+}
+
+/**
  * 视图 = 界面上那排按钮。前三个与 `nodes.track` 一一对应，**互不相交**；
  * `all` 是「全图」，不是节点属性，所以它不在 TRACKS 里。
  *

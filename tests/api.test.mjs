@@ -182,6 +182,52 @@ test('候选必须先确认才入库（人工闸门的 API 层证据）', async 
   assert.equal(countRows(app.db).resources, before + 1, '确认后才入库');
 });
 
+test('GET /api/candidates 每条都带中文判读，且层的中文名来自库里的 layers 表', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  // 用一条已判读过的仓库 + 一条没判读过的，两种都要覆盖。
+  app.db
+    .prepare(
+      "INSERT INTO candidates (full_name, stars, pushed_at, score, verdict, reason, description, topics_json, discovered_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    )
+    .run('langgenius/dify', 162655, '2026-12-01T00:00:00Z', 0.99, 'pending', 't', 'LLM app dev platform', '["llm"]', '2026-12-10T00:00:00Z');
+  app.db
+    .prepare(
+      "INSERT INTO candidates (full_name, stars, pushed_at, score, verdict, reason, description, topics_json, discovered_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    )
+    .run('nobody/unknown-repo', 5, '2026-12-01T00:00:00Z', 0.1, 'pending', 't', 'some repo', '[]', '2026-12-10T00:00:00Z');
+
+  const { body } = await app.get('/api/candidates');
+  const dify = body.items.find((c) => c.full_name === 'langgenius/dify');
+  const unknown = body.items.find((c) => c.full_name === 'nobody/unknown-repo');
+
+  assert.equal(dify.glossed, true);
+  assert.ok(dify.gloss.what.includes('可视化'), '判读要真的是中文解释');
+  assert.equal(dify.gloss.layer, 'ai-design');
+  // 层名必须与库里 layers 表的 title 一致，不能在 gloss.mjs 里另抄一份。
+  const dbTitle = app.db.prepare("SELECT title FROM layers WHERE id = 'ai-design'").get().title;
+  assert.equal(dify.gloss.layerTitle, dbTitle);
+  assert.equal(dify.gloss.role, 'tool');
+  assert.equal(dify.inMap, false);
+
+  assert.equal(unknown.glossed, false, '没判读过的必须是 false');
+  assert.equal(unknown.gloss.what, '', '没判读过的不能编中文');
+  assert.equal(unknown.gloss.layerTitle, null);
+});
+
+test('GET /api/candidates 标出已经在图里的仓库，免得让人确认第二次', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const inMap = app.db.prepare('SELECT full_name FROM resources LIMIT 1').get().full_name;
+  app.db
+    .prepare(
+      "INSERT INTO candidates (full_name, stars, pushed_at, score, verdict, reason, description, topics_json, discovered_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    )
+    .run(inMap, 1, '2026-12-01T00:00:00Z', 0.5, 'pending', 't', '', '[]', '2026-12-10T00:00:00Z');
+  const { body } = await app.get('/api/candidates');
+  assert.equal(body.items.find((c) => c.full_name === inMap).inMap, true);
+});
+
 test('拒绝候选后再确认被挡住', async (t) => {
   const app = await boot();
   t.after(() => app.close());
@@ -431,21 +477,65 @@ test('POST /api/quiz/attempt 的参数校验：缺字段、非整数、越界、
   assert.equal((await app.get('/api/quiz/wrong')).body.total, 0);
 });
 
-test('每道问答题都带「正确答案」那一行，每个节点至少 2 道客观题', async (t) => {
+/**
+ * 闭卷（2026-12-13 用户要求）：「自测题你直接给了正确答案，正常的顺序应该是
+ * 我输入答案，然后 AI 判断有什么是我没答到的点，然后展示正确答案」。
+ *
+ * 原来答案随 `/api/node` 一起下发、只用 `hidden` 挡住 —— 那只是视觉上闭卷。
+ * 现在没作答的题答案根本不下发，答案在「对完了，看答案」的响应里给。
+ */
+test('闭卷：没作答的题不下发答案，作答后答案才随响应回来', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { body } = await app.get('/api/node/f-prd');
+  assert.ok(body.lesson?.questions?.length, '这个节点要有问答题');
+
+  for (const q of body.lesson.questions) {
+    assert.equal(q.answer_line, null, `${q.ordinal} 题没作答就下发了 answer_line`);
+    assert.equal(q.a, null, `${q.ordinal} 题没作答就下发了完整答案`);
+    assert.equal(q.revealed, false);
+    assert.ok(q.key_points.length >= 2, '要点清单还是要给的——那是「对要点打勾」的依据');
+  }
+
+  const first = body.lesson.questions[0];
+  const saved = await app.post('/api/answer', { nodeId: 'f-prd', ordinal: first.ordinal, text: '我先写的答案', hit: [] });
+  assert.equal(saved.status, 200);
+  assert.ok(saved.body.answerLine.length >= 30, '作答后响应里要给出正确答案那一行');
+  assert.ok(saved.body.answer.length > 0, '作答后响应里要给出完整答案');
+  assert.ok(saved.body.missed.length > 0, '一条要点都没打勾，应该报出漏掉的条数');
+
+  // 作答过之后再取，答案才下发（他看过了，重做时要能看到）。
+  const again = await app.get('/api/node/f-prd');
+  const q0 = again.body.lesson.questions.find((q) => q.ordinal === first.ordinal);
+  assert.equal(q0.revealed, true);
+  assert.equal(q0.answer_line, saved.body.answerLine);
+});
+
+test('课表本身：每道问答题的 answer_line 30–60 字，且不把学习推回外链', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  // 这条查的是**内容质量**，所以直接问库，不经过「闭卷」那道闸。
+  const rows = app.db.prepare('SELECT node_id, ordinal, answer_line FROM node_questions ORDER BY node_id, ordinal').all();
+  assert.ok(rows.length >= 96, `问答题只有 ${rows.length} 道`);
+  for (const r of rows) {
+    const line = r.answer_line ?? '';
+    assert.ok(
+      line.length >= 30 && line.length <= 60,
+      `${r.node_id} 第 ${r.ordinal} 题 answer_line 长度 ${line.length} 越界`,
+    );
+    assert.ok(!/详见|参阅|阅读原文|见原文/.test(line), `${r.node_id} 的 answer_line 把学习推回了外链`);
+  }
+});
+
+test('每个节点至少 2 道客观题', async (t) => {
   const app = await boot();
   t.after(() => app.close());
   const map = await app.get('/api/map?view=all');
   const ids = map.body.layers.flatMap((l) => l.nodes.map((n) => n.id));
   assert.equal(ids.length, 48);
-
   for (const id of ids) {
     const { body } = await app.get(`/api/node/${id}`);
     assert.ok(body.lesson, `${id} 没有课`);
-    for (const q of body.lesson.questions) {
-      const line = q.answer_line ?? '';
-      assert.ok(line.length >= 30 && line.length <= 60, `${id} 的 answer_line 长度 ${line.length} 越界`);
-      assert.ok(!/详见|参阅|阅读原文|见原文/.test(line), `${id} 的 answer_line 把学习推回了外链`);
-    }
     assert.ok(body.lesson.quiz.length >= 2, `${id} 的客观题少于 2 道`);
   }
 });

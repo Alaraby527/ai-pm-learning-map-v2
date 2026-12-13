@@ -197,18 +197,45 @@ test('被拒绝的候选不能直接确认', () => {
   assert.throws(() => confirmCandidate(db, id), /已被拒绝/);
 });
 
-test('同一仓库的其它候选行也不能绕过「已拒绝」', () => {
+/**
+ * 2026-12-13 改了去重口径：候选表从 `UNIQUE (full_name, discovered_at)` 改成 `UNIQUE (full_name)`。
+ *
+ * 原因：按旧约束，同一个仓库每被搜到一次就多一行，82 个仓库攒出 276 行，
+ * 页面上 `langgenius/dify` 出现 4 次——用户要一个一个决定，决定完还会再来。
+ * 改成按 full_name 唯一之后，「拒绝被另一行绕过」这个洞从结构上就不存在了，
+ * 所以这条测试改成直接钉住新口径：第二次插入不产生新行，拒绝照样有效。
+ */
+test('同一仓库重复出现只留一行，且拒绝后不能再进资源库', () => {
   const db = fresh();
   const base = { full_name: 'evil/repo', stars: 100, pushed_at: '2026-11-20T00:00:00Z', score: 0.9, verdict: 'pending', reason: 't' };
-  // 表上按 (full_name, discovered_at) 去重，所以同一个仓库在不同时间被搜到就会有两行候选。
   const first = insertCandidate(db, base, { now: new Date('2026-11-20T00:00:00Z') });
   const second = insertCandidate(db, base, { now: new Date('2026-11-21T00:00:00Z') });
-  assert.notEqual(first, second, '两行候选都应插入');
+
+  assert.ok(first, '第一次插入应返回新 id');
+  assert.equal(second, null, '第二次插入同一个仓库不应产生新行（返回 null 表示不是新增）');
+  assert.equal(
+    db.prepare('SELECT COUNT(*) AS c FROM candidates WHERE full_name = ?').get('evil/repo').c,
+    1,
+    '同一个仓库只该有一行候选',
+  );
+
   rejectCandidate(db, first);
-  // 只要有人拒绝过这个仓库，它的任何一行都不能再放它进地图。
-  assert.throws(() => confirmCandidate(db, second), /曾被拒绝/);
+  assert.throws(() => confirmCandidate(db, first), /已被拒绝/);
   const inMap = db.prepare('SELECT COUNT(*) AS c FROM resources WHERE full_name = ?').get('evil/repo').c;
   assert.equal(inMap, 0, '被拒绝过的仓库不得出现在资源库里');
+});
+
+test('重复插入不会覆盖掉人已经做过的拒绝判定', () => {
+  const db = fresh();
+  const base = { full_name: 'dup/repo', stars: 10, pushed_at: '2026-11-20T00:00:00Z', score: 0.5, verdict: 'pending', reason: 't' };
+  const id = insertCandidate(db, base);
+  rejectCandidate(db, id);
+  // 下一轮发现任务又搜到它，star 还涨了。verdict 必须还是 rejected。
+  insertCandidate(db, { ...base, stars: 9999 }, { now: new Date('2026-12-01T00:00:00Z') });
+  const row = db.prepare('SELECT * FROM candidates WHERE full_name = ?').get('dup/repo');
+  assert.equal(row.verdict, 'rejected', '人的拒绝不能被机器的新一轮抓取冲掉');
+  assert.equal(row.stars, 9999, 'star 仍应更新');
+  assert.ok(row.reviewed_at, '处理时间不该被清空');
 });
 
 test('recomputeStale 把 366 天前的仓库标为过时', () => {

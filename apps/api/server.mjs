@@ -13,12 +13,13 @@ import {
   getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr,
   searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows, wikiTree,
   getUpstreamCheck,
-  recordQuizAttempt, listWrongQuiz,
+  recordQuizAttempt, listWrongQuiz, recordQuestionAttempt, listWrongAnswers,
 } from './db.mjs';
 import { buildPlan, buildWeeks } from './plan.mjs';
 import { makeClient } from './github.mjs';
-import { runMetadataSync, runDiscovery, needsSync } from './sync.mjs';
+import { runMetadataSync, runDiscovery, needsSync, LOW_SCORE } from './sync.mjs';
 import { checkUpstream, checkIsFresh, pullMissing, linkNodes, freshnessSummary } from './wiki.mjs';
+import { describeCandidate } from './gloss.mjs';
 import { isStatus, isView, VIEW_DEFAULT } from '../../packages/contracts/index.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -221,6 +222,30 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       return json(res, 200, { total: items.length, items });
     }
 
+    // 问答题作答留痕。这里**不判分** —— 用户拍板「不做机器判分，把要点变成清单自己打勾」，
+    // 所以 `hit` 是用户勾上的要点下标，服务端只校验下标、算漏了哪几条、漏了就把节点排回今天。
+    if (pathname === '/api/answer' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.nodeId) return json(res, 400, { error: '缺少 nodeId' });
+      if (!Number.isInteger(body.ordinal)) return json(res, 400, { error: '缺少 ordinal（第几道题，从 1 数）' });
+      try {
+        return json(res, 200, {
+          ok: true,
+          ...recordQuestionAttempt(db, body.nodeId, body.ordinal, body.text ?? '', body.hit ?? []),
+        });
+      } catch (err) {
+        return json(res, 400, { error: err.message });
+      }
+    }
+
+    // 错题本合订本：问答题与客观题各一段。两半本的「算不算错」规则相同（都判最后一次作答），
+    // 但判定方式不同（自己勾要点 / 机器比下标），所以分开给而不是硬拼成一个数组。
+    if (pathname === '/api/wrong' && req.method === 'GET') {
+      const questions = listWrongAnswers(db);
+      const quiz = listWrongQuiz(db);
+      return json(res, 200, { total: questions.length + quiz.length, questions, quiz, quizTotal: quiz.length });
+    }
+
     if (pathname === '/api/plan' && req.method === 'GET') {
       const hours = Number(searchParams.get('hours') ?? 1.5);
       const view = pickView(searchParams);
@@ -269,7 +294,28 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
     }
 
     if (pathname === '/api/candidates' && req.method === 'GET') {
-      return json(res, 200, { items: listCandidates(db) });
+      // 每条候选必须带上中文判读，否则用户看到的是一堆英文仓库名，没法判断要不要。
+      // `glossed` 是「这条有没有人写过中文」，没写过的界面上要说清楚，不许假装有。
+      // 层的中文名从 `layers` 表现取，不在 gloss.mjs 里再抄一份。
+      const layerTitle = new Map(
+        db.prepare('SELECT id, title FROM layers').all().map((l) => [l.id, l.title]),
+      );
+      const items = listCandidates(db).map((row) => {
+        const g = describeCandidate(row);
+        return {
+          ...row,
+          gloss: { ...g, layerTitle: g.layer ? layerTitle.get(g.layer) ?? null : null },
+          glossed: g.known,
+          // 分数低只表示「按 star 和活跃度排得靠后」，不表示没用。界面上要说清这句，
+          // 否则用户会以为机器在替他做决定（它以前真的这么干过，见 sync.mjs 的 verdictFor）。
+          lowScore: (row.score ?? 0) < LOW_SCORE,
+          // 已经在图里的仓库不该再出现在候选池里让人「确认」第二次。
+          inMap: Boolean(
+            db.prepare('SELECT 1 FROM resources WHERE full_name = ?').get(row.full_name),
+          ),
+        };
+      });
+      return json(res, 200, { items });
     }
 
     const confirm = pathname.match(/^\/api\/candidates\/(\d+)\/confirm$/);
@@ -406,7 +452,7 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'no-store' });
         return res.end(buf);
       }
-      if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html'].includes(url.pathname)) {
+      if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html', '/wrong.html'].includes(url.pathname)) {
         return await renderPage(res, url.pathname.slice(1), {
           stats: getStats(db),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,

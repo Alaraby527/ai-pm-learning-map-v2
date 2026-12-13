@@ -151,26 +151,72 @@ function renderTemplate(nodeId, template) {
   </div>`;
 }
 
-/** ⑥ 自测题：答案默认折起来，先自己想完再展开。 */
-function renderQuestions(questions) {
+/**
+ * ⑥ 自测题：**闭卷**。
+ *
+ * 顺序是用户定的（2026-12-13 原话）：「我输入答案，然后判断有什么是我没答到的点，
+ * 然后展示正确答案，然后这个题目放入错题本」。所以拆成三步，**三步之间答案都不许露头**：
+ *   写下自己的答案 → 对着要点清单逐条打勾 → 点「对完了，看答案」才显示正确答案。
+ *
+ * 为什么不判分：用户在同一天拍板选了「不做机器判分，把要点变成清单自己打勾」。
+ * 问答题没有标准选项，拿关键词猜「你答到了没有」只会两头骗人 —— 答对的说你没答到、
+ * 答偏的给你绿灯。要点清单本来就是写这份课的人留下的评分标准，把它交回给你自己勾，
+ * 比机器装懂准；而且"我到底说到没有"这个判断，本身就是最有效的复习动作。
+ */
+function renderQuestions(questions, answers = []) {
   if (!questions?.length) return '';
+  const byOrdinal = new Map((answers ?? []).map((a) => [a.ordinal, a]));
   return questions
-    .map(
-      (q) => `<div class="qa">
+    .map((q, i) => {
+      const ordinal = q.ordinal ?? i + 1;
+      const prev = byOrdinal.get(ordinal);
+      const points = q.key_points ?? [];
+      const hit = new Set(prev?.hit ?? []);
+      const open = Boolean(prev);
+      const missed = points.length - hit.size;
+      return `<div class="qa" data-ordinal="${ordinal}">
         <div class="qa-head">
           <span class="badge">${esc(QUESTION_LEVEL_LABELS[q.level] ?? q.level)}</span>
           <span class="qa-q">${esc(q.q)}</span>
         </div>
         <div class="qa-body">
-          <details>
-            <summary class="fold">想完了，看答案</summary>
-            <p class="answer-line"><b>正确答案</b>${esc(q.answer_line ?? '')}</p>
-            <p>${esc(q.a)}</p>
-            ${q.key_points?.length ? `<div class="keys">要点：${esc(q.key_points.join('；'))}</div>` : ''}
-          </details>
+          <textarea class="qa-write" rows="5"${open ? ' readonly' : ''} placeholder="先自己写，写完再对要点。想不全就先写你确定的那部分——空着直接看答案，这题就白做了。">${esc(
+            prev?.text ?? ''
+          )}</textarea>
+          <div class="row-actions spaced">
+            <button class="btn btn-primary qa-reveal" type="button"${open ? ' hidden' : ''}>写完了，对要点</button>
+            <button class="btn qa-redo" type="button"${open ? '' : ' hidden'}>重做这题</button>
+            <span class="due-line qa-state">${open ? '这是你上次写的。想重写就点「重做这题」。' : ''}</span>
+          </div>
+          <div class="qa-check"${open ? '' : ' hidden'}>
+            <p class="qa-lead">这题该说到下面这几条。<b>你答到了的打勾</b> —— 打勾的是你，别骗自己：漏掉的那几条才是你今天真正该带走的。</p>
+            ${points
+              .map(
+                (p, j) =>
+                  `<label class="qa-point"><input type="checkbox" data-point="${j}"${
+                    hit.has(j) ? ' checked' : ''
+                  }><span>${esc(p)}</span></label>`
+              )
+              .join('')}
+            <div class="row-actions spaced">
+              <button class="btn btn-primary qa-save" type="button">对完了，看答案</button>
+              <span class="due-line qa-result">${
+                open ? (missed ? `上次漏了 ${missed} 条。` : '上次要点全答到了。') : ''
+              }</span>
+            </div>
+          </div>
+          <div class="qa-answer"${open ? '' : ' hidden'}>
+            ${
+              // 没作答过的题，服务端根本不下发答案（见 db.mjs 的 getLesson）。
+              // 这块留空，等「对完了，看答案」的响应把内容填进来。
+              open
+                ? `<p class="answer-line"><b>正确答案</b>${esc(q.answer_line ?? '')}</p><p>${esc(q.a)}</p>`
+                : ''
+            }
+          </div>
         </div>
-      </div>`
-    )
+      </div>`;
+    })
     .join('');
 }
 
@@ -267,6 +313,90 @@ async function answerQuiz(box, item, nodeId, chosen) {
 }
 
 /** ⑦ 三句话复述：自己讲一遍 + 按判据自评，这是「学会」与「看懂」的分界线。 */
+/**
+ * 把自测题的「写 → 对要点 → 看答案」三步接上。
+ *
+ * 三处故意的约束：
+ *  1. 一个字都不写就不给展开要点 —— 否则「先写」这一步形同虚设，还是直接看答案。
+ *  2. 要点展开后正文锁成只读。看完要点再回去改，改的就是抄，不是回忆。
+ *  3. 想重写就点「重做这题」：清空重来，之前那条作答要到重新提交才被覆盖。
+ *     这和客观题回放时不禁用选项是同一条规矩 —— 第一遍答错的人得翻得了身。
+ */
+function bindAnswers(nodeId) {
+  for (const box of $$('.qa[data-ordinal]')) {
+    const write = box.querySelector('.qa-write');
+    const reveal = box.querySelector('.qa-reveal');
+    const redo = box.querySelector('.qa-redo');
+    const check = box.querySelector('.qa-check');
+    const answer = box.querySelector('.qa-answer');
+    const save = box.querySelector('.qa-save');
+    const state = box.querySelector('.qa-state');
+    const result = box.querySelector('.qa-result');
+    const points = () => Array.from(box.querySelectorAll('input[data-point]'));
+
+    reveal.addEventListener('click', () => {
+      if (!write.value.trim()) {
+        state.textContent = '先写点什么再对要点 —— 一个字不写就展开，还是等于直接看答案。';
+        return;
+      }
+      write.readOnly = true;
+      check.hidden = false;
+      reveal.hidden = true;
+      redo.hidden = false;
+      state.textContent = '逐条打勾。打完点「对完了，看答案」。';
+    });
+
+    redo.addEventListener('click', () => {
+      write.readOnly = false;
+      write.value = '';
+      for (const c of points()) c.checked = false;
+      check.hidden = true;
+      // 重做必须真的把答案从 DOM 里清掉，不能只 `hidden`。
+      // 留着的话，他按 F12 或者随手改一下属性就又能看见——那就等于没闭卷。
+      answer.innerHTML = '';
+      answer.hidden = true;
+      reveal.hidden = false;
+      redo.hidden = true;
+      result.textContent = '';
+      state.textContent = '重写一遍，写完再点「写完了，对要点」。';
+      write.focus();
+    });
+
+    save.addEventListener('click', async () => {
+      const hit = points().flatMap((c, j) => (c.checked ? [j] : []));
+      save.disabled = true;
+      try {
+        const r = await fetch('/api/answer', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ nodeId, ordinal: Number(box.dataset.ordinal), text: write.value, hit }),
+        });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          result.textContent = `存不上：${body.error ?? r.status}`;
+          return;
+        }
+        // 答案在这时候才到手：服务端对没作答的题不下发答案。
+        answer.innerHTML = `<p class="answer-line"><b>正确答案</b>${esc(body.answerLine ?? '')}</p><p>${esc(
+          body.answer ?? '',
+        )}</p>`;
+        answer.hidden = false;
+        result.textContent = body.wrong
+          ? `漏了 ${body.missed.length} 条 → 已进错题本，这个节点也排回了今天的复习队列。`
+          : '要点全答到了，这题过关，不进错题本。';
+        state.textContent = '';
+      } catch (err) {
+        // 闭卷的代价：答案要等服务端点头才给。存不上就拿不到，只能让他再点一次。
+        // 这里绝不能偷偷把答案露出来 —— 那等于又变回「直接给答案」。
+        answer.hidden = true;
+        result.textContent = `这次作答没存上，答案也没拿到（${err.message}）。再点一次「对完了，看答案」。`;
+      } finally {
+        save.disabled = false;
+      }
+    });
+  }
+}
+
 function renderRecap(lesson, recap) {
   const checks = lesson.recapChecks ?? [];
   return `<div class="card">
@@ -380,8 +510,8 @@ async function main() {
         section('产出物模板', renderTemplate(node.id, lesson.template)),
         section(
           '自测题',
-          renderQuestions(lesson.questions),
-          '<p class="sub">答案就折在题目下面，第一行是「正确答案」那一句话 —— 先自己写，写完再对。</p>'
+          renderQuestions(lesson.questions, lesson.answers),
+          '<p class="sub">这里是<b>闭卷</b>：先写下你自己的答案 → 对着要点逐条打勾 → 才看正确答案。没答到的要点会让这题进错题本。</p>'
         ),
         section(
           '客观题',
@@ -435,6 +565,7 @@ async function main() {
 
   bindLesson(node);
   bindQuiz(lesson?.quiz, node.id);
+  bindAnswers(node.id);
 
   $('#prereqs').innerHTML = prereqs.length
     ? `<h2 class="section-title">先学这些</h2>

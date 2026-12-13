@@ -159,7 +159,7 @@ export async function linkNodes(db) {
  * 给页面用的汇总：站内有多少、上游有多少、差在哪、资源侧同步到什么时候。
  * 只读，不发网络请求 —— 开首页不该等 GitHub。
  */
-export function freshnessSummary(db) {
+export function freshnessSummary(db, { now = new Date() } = {}) {
   const check = getUpstreamCheck(db);
   const localCount = db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c;
   const linkedNodes = db.prepare('SELECT COUNT(DISTINCT node_id) AS c FROM node_wiki').get().c;
@@ -180,7 +180,7 @@ export function freshnessSummary(db) {
       unlinked: db
         .prepare('SELECT COUNT(*) AS c FROM wiki_docs d WHERE NOT EXISTS (SELECT 1 FROM node_wiki w WHERE w.doc_id = d.id)')
         .get().c,
-      fresh: checkIsFresh(check),
+      fresh: checkIsFresh(check, { now }),
     },
   };
 }

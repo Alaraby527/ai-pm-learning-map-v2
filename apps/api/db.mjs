@@ -68,9 +68,11 @@ CREATE TABLE IF NOT EXISTS candidates (
   score REAL NOT NULL,
   verdict TEXT NOT NULL CHECK (verdict IN ('accepted','rejected','pending')),
   reason TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  topics_json TEXT NOT NULL DEFAULT '[]',
   discovered_at TEXT NOT NULL,
   reviewed_at TEXT,
-  UNIQUE (full_name, discovered_at)
+  UNIQUE (full_name)
 );
 
 CREATE TABLE IF NOT EXISTS sync_runs (
@@ -135,6 +137,17 @@ CREATE TABLE IF NOT EXISTS quiz_attempt (
   at TEXT NOT NULL
 );
 
+-- 问答题作答。问答题没有标准选项，机器不判分：hit_json 是我自己对着要点清单勾的下标。
+-- 漏掉的那几条由 hit 的补集算出来，不另存一份「我漏了什么」——两个来源早晚对不上。
+CREATE TABLE IF NOT EXISTS question_attempt (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id TEXT NOT NULL REFERENCES nodes(id),
+  ordinal INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  hit_json TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS node_recap (
   node_id TEXT PRIMARY KEY REFERENCES nodes(id),
   text TEXT NOT NULL,
@@ -167,6 +180,7 @@ CREATE INDEX IF NOT EXISTS idx_nodes_layer ON nodes(layer_id);
 CREATE INDEX IF NOT EXISTS idx_deps_next ON node_deps(next_id);
 CREATE INDEX IF NOT EXISTS idx_candidates_verdict ON candidates(verdict);
 CREATE INDEX IF NOT EXISTS idx_questions_node ON node_questions(node_id);
+CREATE INDEX IF NOT EXISTS idx_question_attempt ON question_attempt(node_id, ordinal);
 CREATE INDEX IF NOT EXISTS idx_review_due ON review_card(due_at);
 CREATE INDEX IF NOT EXISTS idx_review_log_node ON review_log(node_id);
 `;
@@ -268,6 +282,36 @@ export function migrate(db) {
   db.exec(SCHEMA);
   addColumnIfMissing(db, 'node_questions', 'answer_line', "TEXT NOT NULL DEFAULT ''");
   db.exec('CREATE INDEX IF NOT EXISTS idx_quiz_attempt ON quiz_attempt(node_id, ordinal)');
+
+  // 候选池：先补两列，再收敛成「一个仓库一行」。
+  //
+  // 顺序不能反：`CREATE UNIQUE INDEX` 在还有重复行时会直接抛错，所以必须先 dedupe。
+  // 老表上的 `UNIQUE (full_name, discovered_at)` 挡不住重复 —— 每轮发现都会盖一个新时间戳，
+  // 同一个仓库就再进一行（实测 82 个仓库攒出 276 行，页面上同一个 dify 出现四次）。
+  // 去重时保留哪一行：**已拒绝的优先**（那是人的决定，不能被后来的一轮同步顶掉），否则留最新的。
+  addColumnIfMissing(db, 'candidates', 'description', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(db, 'candidates', 'topics_json', "TEXT NOT NULL DEFAULT '[]'");
+  db.exec(`
+    DELETE FROM candidates WHERE id NOT IN (
+      SELECT id FROM (
+        SELECT id, ROW_NUMBER() OVER (
+          PARTITION BY full_name ORDER BY (verdict = 'rejected') DESC, discovered_at DESC, id DESC
+        ) AS rn FROM candidates
+      ) WHERE rn = 1
+    )
+  `);
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_candidates_full_name ON candidates(full_name)');
+
+  // 把「机器自己拒掉的」候选还给用户。
+  //
+  // 2026-12-13 发现：`verdictFor()` 原来对 score < 0.55 直接返回 'rejected'，于是 16 个仓库
+  // 被机器悄悄丢掉，用户一次都没见过。丢掉的里面有专门写给 AI 产品经理的资源库、1519 star
+  // 的中文提示词指南、Advanced RAG 课程——它们只是 star 少、更新慢，公式里 star 占 50%。
+  //
+  // 判据很干净：`reviewed_at IS NULL` 说明没人点过这个按钮。人手点的「拒绝」一定会写
+  // `reviewed_at`（见 rejectCandidate），所以这条 UPDATE 绝不会把人的决定翻回来。
+  // 幂等：第二次跑时已经没有满足条件的行。
+  db.exec("UPDATE candidates SET verdict = 'pending' WHERE verdict = 'rejected' AND reviewed_at IS NULL");
   return db;
 }
 
@@ -514,15 +558,44 @@ export function lastSyncRun(db, kind) {
   return db.prepare('SELECT * FROM sync_runs WHERE kind = ? ORDER BY id DESC LIMIT 1').get(kind) ?? null;
 }
 
+/**
+ * 记一条候选。**按仓库名 upsert，不新增重复行。**
+ *
+ * 老实现用 `INSERT OR IGNORE`，靠 `UNIQUE(full_name, discovered_at)` 挡重复 —— 可那对约束里带着时间戳，
+ * 每轮发现都是新时间戳，等于没挡。于是同一个 dify 攒出四行，候选池从「82 个仓库」长成「276 行」。
+ *
+ * 现在的规矩：
+ *  - 同一个仓库只留一行，star / 推送时间 / 得分 / 描述 / 主题按最新一轮刷新
+ *  - `rejected` 是**人的决定**，后面每一轮同步都不许把它改回来（用户拒绝过的噪音不许复活）
+ *  - 返回 null 表示「不是新仓库」，调用方据此把 `inserted` 只算新增
+ */
 export function insertCandidate(db, c, { now = new Date() } = {}) {
+  const existing = db.prepare('SELECT id, verdict, reviewed_at FROM candidates WHERE full_name = ?').get(c.full_name);
+  const topics = JSON.stringify(c.topics ?? []);
+  const description = c.description ?? '';
+
+  if (existing) {
+    const keepVerdict = existing.verdict === 'rejected' || existing.reviewed_at !== null;
+    db.prepare(
+      `UPDATE candidates
+          SET stars = ?, pushed_at = ?, score = ?, reason = ?, description = ?, topics_json = ?,
+              verdict = CASE WHEN ? THEN verdict ELSE ? END,
+              discovered_at = ?
+        WHERE id = ?`
+    ).run(
+      c.stars ?? 0, c.pushed_at ?? null, c.score, c.reason, description, topics,
+      keepVerdict ? 1 : 0, c.verdict, now.toISOString(), existing.id
+    );
+    return null;
+  }
+
   const info = db
     .prepare(
-      `INSERT OR IGNORE INTO candidates (full_name,stars,pushed_at,score,verdict,reason,discovered_at)
-       VALUES (?,?,?,?,?,?,?)`
+      `INSERT INTO candidates (full_name,stars,pushed_at,score,verdict,reason,description,topics_json,discovered_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`
     )
-    .run(c.full_name, c.stars ?? 0, c.pushed_at ?? null, c.score, c.verdict, c.reason, now.toISOString());
-  // 同一轮里重复的仓库会被 UNIQUE 忽略，此时没有新行，返回 null 让调用方跳过
-  return info.changes === 0 ? null : Number(info.lastInsertRowid);
+    .run(c.full_name, c.stars ?? 0, c.pushed_at ?? null, c.score, c.verdict, c.reason, description, topics, now.toISOString());
+  return Number(info.lastInsertRowid);
 }
 
 export function listCandidates(db, { verdict } = {}) {
@@ -541,8 +614,9 @@ export function confirmCandidate(db, id, { now = new Date() } = {}) {
   const c = getCandidate(db, id);
   if (!c) throw new Error(`候选不存在：${id}`);
   if (c.verdict === 'rejected') throw new Error(`候选 ${c.full_name} 已被拒绝，不能直接确认`);
-  // 同一个仓库可能因为在不同时间被搜到而有不止一行候选（表上只按 full_name+discovered_at 去重）。
-  // 只要有人拒绝过这个仓库，它的任何一行都不能再放它进地图，否则「拒绝」会被另一行绕过。
+  // 候选表现在按 full_name 唯一（2026-12-13 去重后），同一个仓库只有一行，
+  // 所以「拒绝过就能被另一行绕过」这个洞已经堵上。这段保留成一道双保险：
+  // 万一将来有人把唯一索引去掉，拒绝仍然不能被绕过。
   const rejectedTwin = db
     .prepare("SELECT id FROM candidates WHERE full_name = ? AND verdict = 'rejected' LIMIT 1")
     .get(c.full_name);
@@ -662,6 +736,11 @@ export function getLesson(db, nodeId) {
       .all(nodeId)
       .map((a) => [a.ordinal, a])
   );
+  // 问答题只留最后一次：错题本判的是「最后一次答成什么样」，历史留着只会让回放时不知道显示哪一条。
+  const answerRows = db
+    .prepare('SELECT ordinal, text, hit_json, at FROM question_attempt WHERE node_id = ? ORDER BY id')
+    .all(nodeId);
+  const lastAnswer = new Map(answerRows.map((a) => [a.ordinal, a]));
   return {
     nodeId: row.node_id,
     why: row.why,
@@ -672,10 +751,30 @@ export function getLesson(db, nodeId) {
     recapChecks: parseJson(row.recap_checks_json, []),
     deepRead: parseJson(row.deep_read_json, []),
     authoredAt: row.authored_at,
+    // 闭卷：没作答过的题**不下发答案**。
+    //
+    // 用户原话（2026-12-13）：「现在的问题是没有闭环，自测题你直接给了正确答案」。
+    // 原来答案随页面一起下来、只是用 `hidden` 挡住 —— 那不算闭卷，只是把答案藏在一个
+    // 按 Ctrl+U 就能看见的地方。现在没作答的题 `answer_line` / `a` 一律是 null，
+    // 答案在「对完了，看答案」这一步由 POST /api/answer 的响应给回来。
+    // 作答过的题（重做/回看）照常下发，因为他已经看过一次了。
     questions: db
       .prepare('SELECT id, q, answer_line, a, key_points, level, ordinal FROM node_questions WHERE node_id = ? ORDER BY ordinal')
       .all(nodeId)
-      .map((q) => ({ ...q, key_points: parseJson(q.key_points, []) })),
+      .map((q) => {
+        const seen = lastAnswer.has(q.ordinal);
+        return {
+          ...q,
+          key_points: parseJson(q.key_points, []),
+          revealed: seen,
+          answer_line: seen ? q.answer_line : null,
+          a: seen ? q.a : null,
+        };
+      }),
+    // 上次写了什么、勾了哪几条，跟着题目一起给前端 —— 否则刷新一次就把自己写的东西清空了。
+    answers: [...lastAnswer.values()]
+      .map((a) => ({ ordinal: a.ordinal, text: a.text, hit: parseJson(a.hit_json, []), at: a.at }))
+      .sort((x, y) => x.ordinal - y.ordinal),
     // 判过没有、选了什么，跟着题目一起给前端 —— 否则刷新一次就忘了自己错过哪道。
     quiz: db
       .prepare('SELECT id, kind, q, options_json, answer, explain, ordinal FROM node_quiz WHERE node_id = ? ORDER BY ordinal')
@@ -730,6 +829,101 @@ export function listWrongQuiz(db) {
     )
     .all()
     .map((r) => ({ ...r, options: parseJson(r.optionsJson, []), optionsJson: undefined }));
+}
+
+/**
+ * 漏掉的要点 = 全部要点 − 我勾上的那几条。
+ * 「漏了什么」只在这一处定义：落库时算一次、读错题本时再算一次，
+ * 两处各写一遍迟早会分叉（改了一处忘了另一处，错题本和当场的提示就对不上）。
+ */
+function missedPoints(total, hit) {
+  const set = new Set(hit);
+  return [...Array(total).keys()].filter((i) => !set.has(i));
+}
+
+/**
+ * 记一次问答题作答。
+ *
+ * 这里**不判分**：问答题没有标准选项，用户拍板的是「不做机器判分，把要点变成清单自己打勾」。
+ * 所以 `hit` 是用户对着要点清单勾出来的下标，服务端只做两件事：校验下标合法、算出漏了哪几条。
+ * 下标越界直接抛错，而不是写进去一条算不清楚的记录 —— 和 recordQuizAttempt 一个态度。
+ */
+export function recordQuestionAttempt(db, nodeId, ordinal, text, hit, { now = new Date() } = {}) {
+  const item = db
+    .prepare('SELECT key_points FROM node_questions WHERE node_id = ? AND ordinal = ?')
+    .get(nodeId, ordinal);
+  if (!item) throw new Error(`这个节点没有第 ${ordinal} 道问答题：${nodeId}`);
+  if (typeof text !== 'string') throw new Error('作答必须是一段文字：text');
+  const total = parseJson(item.key_points, []).length;
+  const clean = [...new Set((Array.isArray(hit) ? hit : []).map(Number))].sort((a, b) => a - b);
+  for (const i of clean) {
+    if (!Number.isInteger(i) || i < 0 || i >= total) {
+      throw new Error(`要点下标越界：${i}（这题共 ${total} 条要点）`);
+    }
+  }
+  db.prepare('INSERT INTO question_attempt (node_id,ordinal,text,hit_json,at) VALUES (?,?,?,?,?)').run(
+    nodeId,
+    ordinal,
+    text,
+    JSON.stringify(clean),
+    now.toISOString()
+  );
+  const missed = missedPoints(total, clean);
+  // 只有漏了要点才回炉。全都答到了还硬拉回复习队列，会让「答对」也变成负担。
+  const review = missed.length ? markNodeForReview(db, nodeId, { now }) : null;
+  // 答案在这里才交出去 —— 闭卷的实现点。见 getLesson 里那段注释。
+  const full = db
+    .prepare('SELECT answer_line, a FROM node_questions WHERE node_id = ? AND ordinal = ?')
+    .get(nodeId, ordinal);
+  return {
+    nodeId,
+    ordinal,
+    text,
+    hit: clean,
+    missed,
+    wrong: missed.length > 0,
+    review,
+    answerLine: full?.answer_line ?? '',
+    answer: full?.a ?? '',
+  };
+}
+
+/**
+ * 错题本（问答题那半本）：只列各节点最后一次作答里**漏了要点**的题，
+ * 之后重新答全了的会自己消失 —— 和客观题一样判「最后一次」，不是「曾经错过」。
+ */
+export function listWrongAnswers(db) {
+  return db
+    .prepare(
+      `SELECT a.node_id AS nodeId, a.ordinal, a.text, a.hit_json AS hitJson, a.at,
+              q.q, q.answer_line AS answerLine, q.a, q.key_points AS keyPoints, q.level,
+              n.title AS nodeTitle
+       FROM question_attempt a
+       JOIN node_questions q ON q.node_id = a.node_id AND q.ordinal = a.ordinal
+       JOIN nodes n ON n.id = a.node_id
+       WHERE a.id = (SELECT MAX(id) FROM question_attempt b WHERE b.node_id = a.node_id AND b.ordinal = a.ordinal)
+       ORDER BY a.at DESC`
+    )
+    .all()
+    .map((r) => {
+      const keyPoints = parseJson(r.keyPoints, []);
+      const hit = parseJson(r.hitJson, []);
+      return {
+        nodeId: r.nodeId,
+        nodeTitle: r.nodeTitle,
+        ordinal: r.ordinal,
+        q: r.q,
+        level: r.level,
+        text: r.text,
+        answerLine: r.answerLine,
+        a: r.a,
+        keyPoints,
+        hit,
+        missed: missedPoints(keyPoints.length, hit),
+        at: r.at,
+      };
+    })
+    .filter((r) => r.missed.length > 0);
 }
 
 export function getRecap(db, nodeId) {
@@ -814,6 +1008,24 @@ export function gradeReview(db, nodeId, grade, { now = new Date() } = {}) {
     now.toISOString()
   );
   return getReviewCard(db, nodeId);
+}
+
+/**
+ * 把节点排回今天的复习队列 —— 错题与复习队列之间的那根线。
+ *
+ * 之前这两套机制是断的：错题进了错题本，复习队列却按原来的节奏走，
+ * 于是「做错的题」和「该复习的节点」是两个互不相干的列表。
+ *
+ * **今天已经在队列里了就不再扣一次。** 同一个节点上四道题全错会调到这儿四次，
+ * 每次都 grade(0) 就会让 ease 连掉四次、lapses 记成 4 —— 那会让这张卡以后几乎不再出现，
+ * 恰好和「错的要多看」相反。所以只在它还没排进今天时才算一次「忘了」。
+ */
+export function markNodeForReview(db, nodeId, { now = new Date() } = {}) {
+  ensureReviewCard(db, nodeId, { now });
+  const card = getReviewCard(db, nodeId);
+  const today = todayStr(now);
+  if (card.dueAt.slice(0, 10) <= today) return { ...card, alreadyDue: true };
+  return { ...gradeReview(db, nodeId, 0, { now }), alreadyDue: false };
 }
 
 /** 今天到期的复习卡（跨节点混排），带节点标题与层，供首页队列直接渲染。 */

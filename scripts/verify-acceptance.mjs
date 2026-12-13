@@ -503,11 +503,149 @@ await layer('learn', layerLearn);
 await layer('provenance', layerProvenance);
 await layer('views', layerViews);
 await layer('quiz', layerQuiz);
+await layer('answer', layerAnswer);
+await layer('candidates', layerCandidates);
 await layer('wiki', layerWiki);
 await layer('nav', layerWikiNav);
 await layer('fresh', layerFreshness);
 await layer('page', layerPage);
 process.exit(report() ? 0 : 1);
+
+/**
+ * 闭卷自测一组。
+ *
+ * 用户原话（2026-12-13）：「现在的问题是没有闭环，自测题你直接给了正确答案，
+ * 正常的顺序应该是，我输入答案，然后 AI 根据我的回答判断有什么是我没答到的点，
+ * 然后展示正确答案。然后这个题目放入错题本。」
+ *
+ * 所以这一组盯的是**顺序**，不是「有没有答案」：
+ *   ① 没作答时，答案不在接口里、也不在页面里（不是用 hidden 挡住）
+ *   ② 要点清单在作答前就要给（那是打勾的依据），正文要锁成只读
+ *   ③ 作答后答案才回来，并且报出漏了几条
+ *   ④ 漏了要进错题本，且该节点排回复习队列
+ */
+async function layerAnswer() {
+  const db = openDb(DB_PATH);
+
+  // ① 服务端闸门：拿一个还没作答过的节点。全库都答过就造一个出来。
+  const map = await get('/api/map?view=all');
+  const ids = map.body.layers.flatMap((l) => l.nodes.map((n) => n.id));
+  let probe = null;
+  for (const id of ids) {
+    const { body } = await get(`/api/node/${id}`);
+    const q = (body.lesson?.questions ?? []).find((x) => !x.revealed);
+    if (q) {
+      probe = { id, q };
+      break;
+    }
+  }
+  check('answer', '存在「还没作答过」的题（闭卷要有可闭的东西）', Boolean(probe), probe ? `${probe.id} 第 ${probe.q.ordinal} 题` : '全库都答过了');
+
+  if (probe) {
+    check('answer', '没作答的题不下发 answer_line', probe.q.answer_line === null, JSON.stringify(probe.q.answer_line));
+    check('answer', '没作答的题不下发完整答案', probe.q.a === null, JSON.stringify(probe.q.a));
+    check('answer', '没作答也要给要点清单（打勾的依据）', (probe.q.key_points ?? []).length >= 2, `${(probe.q.key_points ?? []).length} 条`);
+  }
+
+  // ② 页面闸门：真实浏览器里，答案正文一个字都不许在 DOM 里。
+  //
+  // 不用正则去抠 `.qa-answer` 那一块 —— 嵌套 div 配平靠正则本来就靠不住，
+  // 而且「这块空了」并不等于「答案没漏出去」（答案可能被渲染到别处）。
+  // 直接拿库里那一行的答案原文去整页搜：搜到就是漏了，这才是用户真正在意的性质。
+  if (!probe) {
+    check('answer', '页面闸门可跑（要先有没作答的题）', false, '全库都答过了，闭卷无从验证');
+  } else {
+    const truth = db
+      .prepare('SELECT answer_line FROM node_questions WHERE node_id = ? AND ordinal = ?')
+      .get(probe.id, probe.q.ordinal);
+    const dom = browserDom(`/node.html?id=${probe.id}`);
+    if (!dom) {
+      check('answer', '浏览器能起来（页面闸门需要它）', false, '没有可用的无头浏览器');
+    } else {
+      const flat = dom.replace(/<[^>]+>/g, '').replace(/\s+/g, '');
+      const needle = String(truth?.answer_line ?? '').replace(/\s+/g, '');
+      check('answer', '节点页把问答题渲染出来了', dom.includes('data-ordinal='), `${probe.id} 第 ${probe.q.ordinal} 题`);
+      check('answer', `页面里搜不到答案原文（${needle.length} 字）`, needle.length > 0 && !flat.includes(needle), needle.length ? (flat.includes(needle) ? '答案漏在 DOM 里了' : '整页搜不到') : '库里这题没有答案行');
+      // 要点清单必须在：那是他打勾的依据，闭卷不许连这个也藏。
+      check('answer', '要点清单在页面上（打勾的依据）', flat.includes('要点') || flat.includes('check'), '');
+    }
+  }
+
+  // ③ 内容闸门：答案那一行本身要合格，且不把学习推回外链。
+  const rows = db.prepare('SELECT node_id, ordinal, answer_line FROM node_questions').all();
+  const bad = rows.filter((r) => {
+    const n = (r.answer_line ?? '').length;
+    return n < 30 || n > 60 || /详见|参阅|阅读原文|见原文/.test(r.answer_line ?? '');
+  });
+  check('answer', `每道问答题的答案行都在 30–60 字且不外链（${rows.length} 道）`, bad.length === 0, bad.length ? `${bad[0].node_id} 第 ${bad[0].ordinal} 题` : `${rows.length} 道全合格`);
+
+  // ④ 闭环闸门：答错要进错题本，节点要回炉。
+  const attempts = db.prepare('SELECT COUNT(*) c FROM question_attempt').get().c;
+  const wrong = await get('/api/wrong');
+  check('answer', '/api/wrong 给出错题本（两半本分开给）', wrong.status === 200 && Array.isArray(wrong.body.questions) && Array.isArray(wrong.body.quiz), `问答 ${wrong.body.questions?.length ?? 0} 条 / 客观 ${wrong.body.quiz?.length ?? 0} 条`);
+  check('answer', '错题本按「最后一次作答」判，不是按历史', wrong.body.questions.every((q) => q.missed?.length > 0), `共 ${wrong.body.questions?.length ?? 0} 条`);
+  check('answer', `作答有留痕（question_attempt ${attempts} 行）`, attempts > 0, `attempts=${attempts}`);
+  db.close();
+}
+
+/**
+ * 候选池一组。
+ *
+ * 用户原话（2026-12-13）：「候选资源池现在全部是英文名，我没法判断这个是干嘛的，
+ * 以及对我有什么意义，是哪一块内容」。
+ *
+ * 这一组盯三件事：
+ *   ① 每一条都有中文判读，且层名对得上库里的 layers 表
+ *   ② 机器不许替人「拒绝」——被自动拒掉的仓库用户根本没见过
+ *   ③ 一个仓库只占一行（老表按 full_name+discovered_at 去重，攒出过 276 行）
+ */
+async function layerCandidates() {
+  const db = openDb(DB_PATH);
+  const { status, body } = await get('/api/candidates');
+  check('candidates', '候选池接口可用', status === 200, `HTTP ${status}`);
+  const items = body.items ?? [];
+
+  const unglossed = items.filter((c) => !c.glossed);
+  check('candidates', `每条候选都有中文判读（${items.length} 条）`, unglossed.length === 0, unglossed.length ? `${unglossed.length} 条没写：${unglossed.slice(0, 4).map((x) => x.full_name).join('、')}` : `${items.length} 条全有`);
+
+  const layers = new Map(db.prepare('SELECT id, title FROM layers').all().map((l) => [l.id, l.title]));
+  const badLayer = items.filter((c) => c.gloss?.layer && layers.get(c.gloss.layer) !== c.gloss.layerTitle);
+  check('candidates', '判读里的层名与 layers 表一致（没在代码里另抄一份）', badLayer.length === 0, badLayer.length ? badLayer[0].full_name : `${items.length} 条全一致`);
+
+  const badRole = items.filter((c) => !['learn', 'tool', 'ref', 'skip'].includes(c.gloss?.role));
+  check('candidates', '用法只有四个取值', badRole.length === 0, badRole.length ? badRole[0].full_name : '全合规');
+
+  // ② 机器不许替人拒绝：reviewed_at 为空却 verdict=rejected 就是机器干的。
+  const autoRejected = db.prepare("SELECT COUNT(*) c FROM candidates WHERE verdict='rejected' AND reviewed_at IS NULL").get().c;
+  check('candidates', '没有一条是机器自己拒掉的', autoRejected === 0, `机器拒掉 ${autoRejected} 条`);
+
+  // ③ 一个仓库一行。
+  const dup = db.prepare('SELECT full_name, COUNT(*) c FROM candidates GROUP BY full_name HAVING c > 1').all();
+  check('candidates', '同一个仓库只占一行候选', dup.length === 0, dup.length ? `${dup.length} 个重复：${dup.slice(0, 3).map((d) => d.full_name).join('、')}` : `${items.length} 个仓库`);
+
+  // 判读要有依据。但「有依据」不等于「必须有 GitHub 描述」——
+  // jamwithai/production-agentic-rag-course 上游 description 就是 null（1 万 star 也没写），
+  // 那是 GitHub 的事实，不是本站的缺陷。所以这里查的是：
+  // 有描述的要落库（判读写得出依据），没描述的必须**有人写过中文判读**（不能空着当无事）。
+  const noDesc = db.prepare("SELECT full_name FROM candidates WHERE COALESCE(description,'') = ''").all().map((r) => r.full_name);
+  const noDescUnglossed = noDesc.filter((n) => !items.find((c) => c.full_name === n)?.glossed);
+  check('candidates', `上游没给描述的候选也写好了中文判读（${noDesc.length} 个）`, noDescUnglossed.length === 0, noDescUnglossed.length ? `空着：${noDescUnglossed.join('、')}` : noDesc.join('、') || '无');
+  const withDesc = items.length - noDesc.length;
+  check('candidates', `有 GitHub 原始描述的候选（${withDesc}/${items.length}）`, withDesc >= items.length - 5, `${items.length - withDesc} 个上游没写`);
+
+  // 页面上真的画出来了，不是只有接口对。
+  const dom = browserDom('/candidates.html');
+  if (!dom) {
+    check('candidates', '浏览器能起来（页面闸门需要它）', false, '没有可用的无头浏览器');
+    db.close();
+    return;
+  }
+  const cards = (dom.match(/data-cand="/g) ?? []).length;
+  check('candidates', `页面上每条候选都画成了一张卡（${cards} 张）`, cards === items.length, `卡片 ${cards} / 接口 ${items.length}`);
+  check('candidates', '页面上没有「未翻译的英文原文」占位', !dom.includes('GitHub 原始描述，未翻译'), '');
+  check('candidates', '页面上写了「这是什么」和「对你有什么用」', dom.includes('这是什么：') && dom.includes('对你有什么用：'), '');
+  db.close();
+}
 
 
 /**

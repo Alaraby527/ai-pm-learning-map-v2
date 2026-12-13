@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>错题本 · AI 产品经理学习地图</title>
+<link rel="stylesheet" href="/tailwind.css">
+</head>
+<body>
+<header class="sticky top-0 z-50 border-b-4 border-ink bg-white">
+  <div class="mx-auto flex min-h-16 max-w-5xl items-center gap-5 px-6">
+    <a class="flex items-center gap-2.5 font-extrabold whitespace-nowrap" href="/">
+      <span class="grid size-7 shrink-0 place-items-center border-2 border-ink bg-primary text-white shadow-hard-sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="size-4"><path d="M4 19V6.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M9 19V9.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M14 19v-5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V19"/><path d="M3 19h18"/></svg></span>
+      AI 产品经理学习地图
+    </a>
+    <nav class="ml-auto flex items-center gap-1 text-sm font-bold whitespace-nowrap">
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/">地图</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/plan.html">学习计划</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/wiki.html">知识库</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/wrong.html" aria-current="page">错题本</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/candidates.html">候选池</a>
+    </nav>
+  </div>
+</header>
+
+<section class="border-b-4 border-ink bg-paper-2">
+  <div class="mx-auto max-w-5xl px-6 pt-10 pb-8">
+    <p class="text-xs font-extrabold tracking-[0.06em] text-primary uppercase">Review</p>
+    <h1 class="mt-3 text-3xl font-extrabold tracking-tight sm:text-4xl">错题本</h1>
+    <p class="mt-3 max-w-2xl text-ink-soft">两半本合在一页：<b class="font-bold">问答题</b>按你自己勾的要点算，<b class="font-bold">客观题</b>按机器比的下标算。两边都只看<b class="font-bold">最后一次作答</b>——答对一次就自己消失，不会一直挂在这儿。</p>
+    <p class="mt-3 max-w-2xl text-ink-soft">做错的题会把所属节点排回<b class="font-bold">今天的复习队列</b>，首页「往回看」里就能看到它。错题本不是惩罚清单，它只负责把「这次没答到的地方」挑出来，下次复习先看它。</p>
+    <p class="mt-4 text-sm text-muted" id="counts"></p>
+  </div>
+</section>
+
+<main class="mx-auto max-w-5xl px-6 pb-16">
+  <section class="mt-8">
+    <h2 class="text-xl font-extrabold">问答题 · 要点没答全</h2>
+    <p class="mt-1 text-sm text-ink-soft">要点是写这份课的人留下的评分标准；勾的是你自己。漏掉的那几条就是下次要补的。</p>
+    <div id="questions" class="mt-4"></div>
+  </section>
+
+  <section class="mt-12 border-t-4 border-ink pt-6">
+    <h2 class="text-xl font-extrabold">客观题 · 选错了</h2>
+    <p class="mt-1 text-sm text-ink-soft">绿框是正确选项，红框是你选的那个。每题下面写了它为什么这么判。</p>
+    <div id="quiz" class="mt-4"></div>
+  </section>
+</main>
+
+<footer class="bg-ink text-center text-xs text-[#c9d0e3]">
+  <div class="mx-auto max-w-5xl px-6 py-6">
+    这里只列「最后一次作答算错的题」。想把某道题从错题本里拿掉，回节点页重做一遍并答对即可。
+  </div>
+</footer>
+
+<script>window.__BOOT__ = __BOOT_JSON__;</script>
+<script type="module" src="/wrong.js"></script>
+</body>
+</html>

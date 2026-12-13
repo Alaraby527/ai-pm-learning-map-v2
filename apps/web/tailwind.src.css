@@ -215,7 +215,27 @@
   .qa-q { @apply text-sm font-bold; }
   .qa-body { @apply px-4 py-3; }
   .qa-body > p { @apply mt-2 text-sm leading-7 text-ink-soft; }
-  .keys { @apply mt-2 text-[11px] text-muted; }
+
+  /* 闭卷自测题：写 → 对要点 → 看答案。三段之间用一条横线隔开，谁也一眼扫不到下一段。 */
+  .qa-write { @apply mt-3 w-full border-2 border-hair bg-white px-2.5 py-2 text-sm leading-6; }
+  .qa-write:focus { @apply border-ink outline-none; }
+  .qa-write[readonly] { @apply border-dashed bg-paper-2 text-ink-soft; }
+  .qa-check { @apply mt-3 border-t-2 border-hair pt-3; }
+  .qa-lead { @apply text-sm leading-7 text-ink-soft; }
+  .qa-point { @apply mt-2 flex cursor-pointer items-start gap-2 text-sm leading-6; }
+  .qa-point input { @apply mt-1 size-4 shrink-0 accent-primary; }
+  .qa-answer { @apply mt-3 border-t-2 border-hair pt-1; }
+
+  /* 错题本：把「我写的」「我漏的」「正确答案」三层排开，一眼看出差在哪。 */
+  .wrong-mine { @apply mt-1 border-l-4 border-hair bg-paper-2 px-3 py-2 text-sm leading-7 text-ink-soft; }
+  .wrong-mine b { @apply mr-1 text-muted; }
+  .wrong-missed { @apply mt-3 border-l-4 border-danger bg-warn-bg px-3 py-2; }
+  .wrong-lead { @apply text-xs font-extrabold text-danger; }
+  .wrong-missed ul { @apply mt-1 list-disc pl-5 text-sm leading-7; }
+  .wrong-opt { @apply mt-1.5 flex items-baseline gap-2 border-2 border-hair bg-white px-2.5 py-1.5 text-sm; }
+  .wrong-opt.right { @apply border-success bg-success-bg font-bold; }
+  .wrong-opt.wrong { @apply border-danger bg-warn-bg; }
+  .wrong-foot { @apply mt-3 border-t-2 border-hair pt-2 text-xs text-muted; }
   /* 问答题的「正确答案」：用户要求题目得有正确答案，所以折起来的第一行就是它，
      不让人先读一大段解析才找到哪句话是对的。 */
   .answer-line { @apply mt-2 border-l-4 border-accent bg-paper-2 px-3 py-2 text-sm font-bold text-ink; }

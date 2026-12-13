@@ -171,7 +171,9 @@ test('汇总：给出「没挂到节点的原文」篇数，让拉进来的新�
   );
   saveUpstreamCheck(db, { checkedAt: NOW.toISOString(), upstreamCount: 2, localCount: 2, missing: [], removed: [] });
 
-  const w = freshnessSummary(db).wiki;
+  // 传 NOW：不传的话 `fresh` 是拿真实时钟去比一个固定的 checkedAt，
+  // 这条断言会随着墙上时间推移自己变红（2026-12-13 真的红过一次）。
+  const w = freshnessSummary(db, { now: NOW }).wiki;
   assert.equal(w.local, 2);
   assert.equal(w.unlinked, 1);
   assert.equal(w.linkedNodes, 1);

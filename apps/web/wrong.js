@@ -1,0 +1,85 @@
+/**
+ * 错题本页：把两半本合在一页看。
+ *
+ * 两半本**判定方式不同**，所以不硬拼成一个列表：
+ *  - 问答题：要点是学习者自己勾的（用户 2026-12-13 拍板选了「不做机器判分」）
+ *  - 客观题：下标是机器比的
+ * 但「算不算错」的规则相同：只看**最后一次作答**，答对一次就自己消失。
+ *
+ * 服务端已经把 missed 与 chosen 算好，这里只负责画；哪一半取不到都不让整页白屏。
+ */
+import { QUESTION_LEVEL_LABELS, QUIZ_KIND_LABELS } from '/contracts.js';
+
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const $ = (sel) => document.querySelector(sel);
+const KEYS = ['A', 'B', 'C', 'D', 'E'];
+const key = (i) => KEYS[i] ?? String(i + 1);
+const nodeHref = (id) => `/node.html?id=${encodeURIComponent(id)}`;
+const day = (at) => esc(String(at ?? '').slice(0, 10));
+
+function questionCard(w) {
+  const mine = String(w.text ?? '').trim();
+  return `<div class="qa">
+    <div class="qa-head">
+      <span class="badge">${esc(QUESTION_LEVEL_LABELS[w.level] ?? w.level)}</span>
+      <span class="qa-q">${esc(w.q)}</span>
+    </div>
+    <div class="qa-body">
+      <div class="wrong-mine"><b>我上次写的</b>${mine ? esc(mine) : '（空着交的）'}</div>
+      <div class="wrong-missed">
+        <p class="wrong-lead">漏掉的 ${w.missed.length} 条要点</p>
+        <ul>${w.missed.map((i) => `<li>${esc(w.keyPoints[i] ?? '')}</li>`).join('')}</ul>
+      </div>
+      <p class="answer-line"><b>正确答案</b>${esc(w.answerLine)}</p>
+      <p>${esc(w.a)}</p>
+      <div class="wrong-foot">出自 <a href="${nodeHref(w.nodeId)}">${esc(w.nodeTitle)}</a> 第 ${w.ordinal} 题 · 上次作答 ${day(w.at)}</div>
+    </div>
+  </div>`;
+}
+
+function quizCard(z) {
+  return `<div class="quiz">
+    <div class="quiz-head">
+      <span class="badge badge-soft">${esc(QUIZ_KIND_LABELS[z.kind] ?? z.kind)}</span>
+      <span class="qa-q">${esc(z.q)}</span>
+    </div>
+    <div class="quiz-body">
+      <div class="quiz-options">${(z.options ?? [])
+        .map((o, i) => {
+          const cls = i === z.answer ? ' right' : i === z.chosen ? ' wrong' : '';
+          return `<div class="wrong-opt${cls}"><span class="opt-key">${key(i)}</span><span>${esc(o)}</span></div>`;
+        })
+        .join('')}</div>
+      <p class="quiz-verdict">你选了 <span class="err">${key(z.chosen)}</span>，正确是 <span class="ok">${key(z.answer)}</span>。${esc(z.explain)}</p>
+      <div class="wrong-foot">出自 <a href="${nodeHref(z.nodeId)}">${esc(z.nodeTitle)}</a> 第 ${z.ordinal} 题 · 上次作答 ${day(z.at)}</div>
+    </div>
+  </div>`;
+}
+
+const empty = (text) => `<div class="note">${esc(text)}</div>`;
+
+async function main() {
+  const res = await fetch('/api/wrong');
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = await res.json();
+  const questions = body.questions ?? [];
+  const quiz = body.quiz ?? [];
+
+  $('#counts').textContent =
+    questions.length + quiz.length === 0
+      ? '现在没有错题。'
+      : `共 ${body.total} 条：问答题 ${questions.length} 条，客观题 ${quiz.length} 条。`;
+
+  $('#questions').innerHTML = questions.length
+    ? questions.map(questionCard).join('')
+    : empty('问答题这一半是空的 —— 要么还没做过闭卷自测，要么每次都把要点答全了。');
+  $('#quiz').innerHTML = quiz.length
+    ? quiz.map(quizCard).join('')
+    : empty('客观题这一半是空的 —— 要么还没答过，要么最后一轮都答对了。');
+}
+
+main().catch((err) => {
+  $('#counts').textContent = `读错题本失败：${err.message}`;
+});

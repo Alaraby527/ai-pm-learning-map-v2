@@ -72,21 +72,48 @@ export function scoreCandidate(repo, now = new Date()) {
   return Math.round(score * 1000) / 1000;
 }
 
+/**
+ * 机器只敢说「这条值得先看」，**不敢说「这条扔掉」**。
+ *
+ * 2026-12-13 发现真 bug：这里原来 `score < 0.55` 直接返回 `'rejected'`，
+ * 于是 16 个仓库被机器悄悄丢掉了，其中包括：
+ *   - `aza-ali/awesome-ai-product-management`（描述原文：Resources for AI product managers）
+ *   - `wangxuqi/Prompt-Engineering-Guide-Chinese`（1519 star 的中文提示词指南）
+ *   - `guyernest/advanced-rag`（Advanced RAG 课程）
+ * 它们得分低，只因为公式里 star 占 50%、活跃度占 30%——一个 190 star 但**专门写给
+ * AI 产品经理**的库，当然比不过一个 2000 star 的动漫社区。
+ *
+ * 更严重的是它绕过了「收录与否由你点」这条规矩：被自动 rejected 的仓库，
+ * 用户从头到尾没见过一眼，而界面上还写着「机器只负责排序」。
+ *
+ * 所以：低分只降级成 `pending`，靠 `lowScore` 标记在界面上排到后面去。
+ * `rejected` 从此只有一个来源——人手点的「拒绝」。
+ */
 export function verdictFor(score) {
   if (score >= 0.75) return 'accepted';
-  if (score >= 0.55) return 'pending';
-  return 'rejected';
+  return 'pending';
 }
 
+/** 低于这条线的不丢弃，只是排在后面。数值与原来的 pending 下限一致。 */
+export const LOW_SCORE = 0.55;
+
 export function explain(repo, score, now = new Date()) {
+  // 用户原话（2026-12-13）：「我都没法判断这个是干嘛的，对我有什么意义」。
+  // 所以理由不能只有数字：先说人话，数字留在后面给想核对的人。
+  const days = repo.pushed_at ? Math.floor((now.getTime() - Date.parse(repo.pushed_at)) / 86400000) : null;
+  const plain = [];
+  plain.push(repo.stars == null ? 'star 数未知' : `${repo.stars} 个 star`);
+  if (days == null || Number.isNaN(days)) plain.push('不知道多久没更新');
+  else if (days <= 90) plain.push('最近三个月还在更新');
+  else if (days <= 365) plain.push(`${Math.floor(days / 30)} 个月前更新过`);
+  else plain.push('一年多没更新了');
+  if (repo.archived) plain.push('仓库已归档，作者不维护了');
+
   const parts = [
-    `star ${repo.stars ?? 0}（${starScore(repo.stars).toFixed(2)}）`,
-    `新鲜度 ${recencyScore(repo.pushed_at, now).toFixed(2)}`,
-    `主题匹配 ${topicScore(repo).toFixed(2)}`,
-    `综合 ${score.toFixed(3)}`,
+    plain.join('，'),
+    `（star ${starScore(repo.stars).toFixed(2)} · 新鲜度 ${recencyScore(repo.pushed_at, now).toFixed(2)} · 主题匹配 ${topicScore(repo).toFixed(2)} · 综合 ${score.toFixed(3)}）`,
   ];
-  if (repo.archived) parts.push('仓库已归档');
-  return parts.join('，');
+  return parts.join('');
 }
 
 /**

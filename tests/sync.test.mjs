@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initDb } from '../apps/api/db.mjs';
 import {
-  starScore, recencyScore, topicScore, scoreCandidate, verdictFor,
+  starScore, recencyScore, topicScore, scoreCandidate, verdictFor, LOW_SCORE,
   runMetadataSync, runDiscovery, needsSync, DISCOVERY_QUERIES,
 } from '../apps/api/sync.mjs';
 
@@ -41,11 +41,22 @@ test('scoreCandidate 是三项加权，落在 0-1', () => {
   assert.ok(s > 0.5 && s <= 1, `得分异常：${s}`);
 });
 
-test('verdictFor 阈值：0.75 / 0.55', () => {
+/**
+ * 机器只能「推荐」，不能「丢弃」。
+ *
+ * 2026-12-13 真出过事：这里原来 0.54 返回 'rejected'，于是 16 个仓库被自动丢掉，
+ * 用户一次都没见过，其中包含「Resources for AI product managers」这种最贴题的资源。
+ * 现在低分一律 pending，靠 LOW_SCORE 标记排到后面去。
+ */
+test('verdictFor 只会推荐或留着，永远不会自己拒掉', () => {
   assert.equal(verdictFor(0.9), 'accepted');
   assert.equal(verdictFor(0.75), 'accepted');
   assert.equal(verdictFor(0.6), 'pending');
-  assert.equal(verdictFor(0.54), 'rejected');
+  assert.equal(verdictFor(0.54), 'pending');
+  assert.equal(verdictFor(0), 'pending');
+  for (const s of [0, 0.1, 0.3, 0.5, 0.55, 0.7, 0.75, 0.9, 1]) {
+    assert.notEqual(verdictFor(s), 'rejected', `score ${s} 不该被机器判成拒绝`);
+  }
 });
 
 test('runMetadataSync 全成功：fetched 计数等于资源数', async () => {
@@ -138,7 +149,7 @@ test('runDiscovery 只收新仓库，且不重复插入', async () => {
   assert.ok(after - before <= 1, `同批结果不应重复入库，新增 ${after - before}`);
 });
 
-test('runDiscovery 把低分仓库标成 rejected 而不是丢掉', async () => {
+test('runDiscovery 遇到低分仓库：留着等人看，不替人拒掉', async () => {
   const db = fresh();
   const client = {
     searchRepos: async () => ({
@@ -147,8 +158,10 @@ test('runDiscovery 把低分仓库标成 rejected 而不是丢掉', async () => 
     }),
   };
   await runDiscovery(db, client, { now: NOW });
-  const c = db.prepare("SELECT verdict FROM candidates WHERE full_name='low/score'").get();
-  assert.equal(c.verdict, 'rejected', '低分要留痕（可审计），而不是静默丢弃');
+  const c = db.prepare("SELECT verdict, reviewed_at, score FROM candidates WHERE full_name='low/score'").get();
+  assert.equal(c.verdict, 'pending', '低分也要留在待你决定里，不能替人拒掉');
+  assert.equal(c.reviewed_at, null, '没人点过，就不能有处理时间');
+  assert.ok(c.score < LOW_SCORE, '分数仍要记下来，好排到后面去');
 });
 
 test('runDiscovery 搜索失败不抛异常，记录到 sync_runs.error', async () => {
