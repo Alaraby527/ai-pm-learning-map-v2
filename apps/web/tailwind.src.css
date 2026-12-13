@@ -188,24 +188,19 @@
   .plan-item .w { @apply mt-0.5 text-xs text-muted; }
   .plan-item .m { @apply ml-auto shrink-0 text-xs font-bold text-muted tabular-nums; }
 
-  /* 真题倒推：一行一个知识点，展开是问到过它的原题 */
-  .iv-item { @apply border-2 border-ink bg-white shadow-hard-sm; }
-  .iv-item + .iv-item { @apply mt-3; }
-  .iv-head { @apply flex w-full items-start gap-3 p-4 text-left; }
-  .iv-main { @apply min-w-0; }
-  .iv-title { @apply font-extrabold underline decoration-primary decoration-2 underline-offset-2 hover:no-underline; }
-  .iv-toggle { @apply shrink-0 border-2 border-ink bg-white px-2 py-0.5 text-xs font-bold hover:bg-paper-2 aria-[expanded=true]:bg-ink aria-[expanded=true]:text-white; }
-  .iv-rank { @apply grid size-7 shrink-0 place-items-center border-2 border-ink bg-ink text-xs font-extrabold text-white tabular-nums; }
-  .iv-meta { @apply mt-0.5 text-xs text-muted; }
-  .iv-count { @apply ml-auto shrink-0 border-2 border-ink bg-primary px-2 py-0.5 text-xs font-extrabold text-white tabular-nums; }
-  .iv-docs { @apply border-t-2 border-ink bg-paper-2 px-4 py-3; }
-  .iv-doc { @apply flex items-start gap-2 border-b border-hair py-1.5 text-sm last:border-b-0; }
-  .iv-doc a { @apply font-bold underline decoration-primary decoration-2 underline-offset-2; }
-  .iv-tag { @apply shrink-0 border border-hair bg-white px-1.5 text-[11px] font-bold text-muted; }
-  /* 地图卡片上的「面试真题 N 道」——是链接，颜色要跟普通 meta 区分开 */
+  /* 面试真题：不再是独立页，就长在节点页里，地图上只负责「标出来 + 跳过去」 */
+  /* 地图卡片上的「面试题 N 道」——是链接，颜色要跟普通 meta 区分开 */
   .iv-hit { @apply underline decoration-primary decoration-2 underline-offset-2 hover:no-underline; }
-  /* 计划行上的「真题 N」：说明这一天的含金量，点进去是倒推表。顺序不受它影响。 */
+  /* 计划行上的「真题 N」：说明这一天的含金量。顺序不受它影响。 */
   .iv-chip { @apply shrink-0 border-2 border-ink bg-white px-1.5 text-[11px] font-bold tabular-nums hover:bg-paper-2; }
+  /* 命中 ≥6 道的节点：整张卡描一道色边。「重点 highlight 一下」就是这一条。 */
+  .node.iv-hot { @apply border-primary shadow-[4px_4px_0_0_var(--color-primary)]; }
+  .badge-iv { @apply border-ink bg-ink text-white; }
+
+  /* 真题的参考答案是原文 HTML（表格、列表都有），得单独一套排版 */
+  .qa-answer-body { @apply mt-2 text-sm leading-7 text-ink-soft; }
+  /* 从地图/计划跳 #interview 过来时，别被吸顶表头盖住第一行 */
+  .block[id] { scroll-margin-top: 5rem; }
 
   /* ---------------- 课程（节点页七段） ---------------- */
   .note.warn { @apply border-warn bg-warn-bg text-warn; }
@@ -239,6 +234,12 @@
   .qa-write { @apply mt-3 w-full border-2 border-hair bg-white px-2.5 py-2 text-sm leading-6; }
   .qa-write:focus { @apply border-ink outline-none; }
   .qa-write[readonly] { @apply border-dashed bg-paper-2 text-ink-soft; }
+  /* 错题本里的「你当时写的」：只读正文，不用 textarea —— 那是给人改的，这里没有可改的 */
+  .qa-write-ro { @apply mt-1 whitespace-pre-wrap border-l-4 border-hair bg-paper-2 px-3 py-2 text-sm leading-7 text-ink-soft; }
+  .qa-points { @apply mt-3 space-y-1 text-sm leading-6; }
+  .qa-points .ok { @apply text-success; }
+  .qa-points .err { @apply font-bold text-danger; }
+  .empty { @apply border-2 border-dashed border-hair bg-white px-4 py-6 text-sm text-muted; }
   .qa-check { @apply mt-3 border-t-2 border-hair pt-3; }
   .qa-lead { @apply text-sm leading-7 text-ink-soft; }
   /* 「让 AI 判我漏了哪几条」的结论条。

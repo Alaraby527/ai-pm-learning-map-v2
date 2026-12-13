@@ -180,20 +180,39 @@ export const INTERVIEW_SECTION = '04-interview';
  */
 export const INTERVIEW_META_NODES = Object.freeze(['s-interview']);
 
-/** 真题倒推：一个节点被几道真题点到、分别是哪几道。 */
-export function validateInterviewPayload(payload) {
+/**
+ * 节点页的真题区：一个节点被几道真题点到、其中几道能当场练、分别是哪几道。
+ *
+ * 为什么这条校验还留着：页面上的「被问过 N 次」和下面那份清单是**两个来源**
+ * （一个是 COUNT(*)，一个是 join 出来的行）。它们对不上时，界面照样能画出来，
+ * 只是数字在说谎 —— 所以宁可 500，也不发一份自相矛盾的数据给读者。
+ */
+export function validateNodeInterview(iv) {
   const errs = [];
-  const p = payload ?? {};
-  if (!Number.isInteger(p.totalDocs)) errs.push('totalDocs 必须是整数');
-  if (!Array.isArray(p.nodes)) errs.push('nodes 必须是数组');
-  for (const [i, n] of (p.nodes ?? []).entries()) {
-    if (typeof n?.id !== 'string') errs.push(`nodes[${i}].id 必须是字符串`);
-    if (!Number.isInteger(n?.hitCount)) errs.push(`nodes[${i}].hitCount 必须是整数`);
-    // 缺时长页面会渲染出「undefined 分钟」——这种字不该出现在给读者看的表上。
-    if (!Number.isInteger(n?.estMinutes)) errs.push(`nodes[${i}].estMinutes 必须是整数`);
-    if (!Array.isArray(n?.docs)) errs.push(`nodes[${i}].docs 必须是数组`);
-    // 计数与清单必须自洽：数字是给排序用的，清单是给人看的，两者对不上就是有一半在说谎。
-    else if (n.docs.length !== n.hitCount) errs.push(`nodes[${i}] 的 hitCount(${n.hitCount}) 与 docs 长度(${n.docs.length}) 不符`);
+  const v = iv ?? {};
+  if (!Number.isInteger(v.hitCount)) errs.push('hitCount 必须是整数');
+  if (!Number.isInteger(v.practiceCount)) errs.push('practiceCount 必须是整数');
+  if (!Array.isArray(v.docs)) errs.push('docs 必须是数组');
+  else {
+    if (v.docs.length !== v.hitCount) {
+      errs.push(`hitCount(${v.hitCount}) 与 docs 长度(${v.docs.length}) 不符`);
+    }
+    const practice = v.docs.filter((d) => d?.hasAnswer).length;
+    if (practice !== v.practiceCount) {
+      errs.push(`practiceCount(${v.practiceCount}) 与可判篇目数(${practice}) 不符`);
+    }
+    for (const [i, d] of v.docs.entries()) {
+      if (!Number.isInteger(d?.docId)) errs.push(`docs[${i}].docId 必须是整数`);
+      if (typeof d?.title !== 'string') errs.push(`docs[${i}].title 必须是字符串`);
+      if (!Array.isArray(d?.keyPoints)) errs.push(`docs[${i}].keyPoints 必须是数组`);
+      // 可判却没有要点，等于给了一个点不动的勾选框；给了要点却说不可判，按钮会永远不出来。
+      if (d?.hasAnswer && d.keyPoints.length < 2) errs.push(`docs[${i}] 可判但要点少于 2 条`);
+      // 闭卷：答案不许出现在这份数据里，它只在作答之后才由服务端单独给。
+      if ('answerHtml' in (d ?? {})) errs.push(`docs[${i}] 不该带 answerHtml（那是作答后才给的）`);
+    }
+  }
+  if (Array.isArray(v.docs) && new Set(v.docs.map((d) => d?.docId)).size !== v.docs.length) {
+    errs.push('docs 里有重复的 docId');
   }
   return errs;
 }

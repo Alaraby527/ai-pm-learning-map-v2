@@ -4,6 +4,7 @@ import {
   VIEW_SCOPE,
   STATUS_LABELS,
   STATUSES,
+  INTERVIEW_META_NODES,
 } from '/contracts.js';
 
 // URL 里的 view 必须先过白名单。之前直接拿 URL 原值去请求，`?view=bogus` 会让 /api/map 返回 400，
@@ -287,17 +288,29 @@ async function pullWiki() {
   }
 }
 
+/**
+ * 高亮「这个知识点面试真问过」。
+ *
+ * 元节点（s-interview，题库本身）命中数最高，但它问的是「怎么面试」，不是知识点 ——
+ * 一高亮它，地图上最显眼的那张卡就永远是「先学怎么面试」，等于把答案引到元问题上。
+ * 判定用契约里的 INTERVIEW_META_NODES，不在前端另写一份名单。
+ */
+function hot(n) {
+  return n.interviewHits >= 6 && !INTERVIEW_META_NODES.includes(n.id);
+}
+
 function nodeCard(n) {
   const status = STATUSES.includes(n.status) ? n.status : 'todo';
   // 状态与权重放右上角当徽章：一眼扫过去能分清「必学/选学」和「做没做」，不用逐字读。
   const tags = [
     `<span class="badge ${n.depth === 'optional' ? 'badge-soft' : 'badge-neutral'}">${n.depth === 'core' ? '必学' : '选学'}</span>`,
+    n.interviewHits > 0 ? `<span class="badge badge-iv">面试题 ${n.interviewHits}</span>` : '',
     status === 'done' ? '<span class="badge badge-accent">已完成</span>' : '',
   ]
     .filter(Boolean)
     .join('');
   return `
-    <article class="node ${status === 'done' ? 'done' : ''}" data-node="${esc(n.id)}">
+    <article class="node ${status === 'done' ? 'done' : ''}${hot(n) ? ' iv-hot' : ''}" data-node="${esc(n.id)}">
       <div class="node-head">
         <div>
           <h3 class="node-title"><a href="/node.html?id=${encodeURIComponent(n.id)}">${esc(n.title)}</a></h3>
@@ -308,7 +321,7 @@ function nodeCard(n) {
       <div class="node-foot">
         <span class="meta">${n.est_minutes} 分钟</span>
         <span class="meta">${n.resource_count} 个资源</span>
-        ${n.interviewHits > 0 ? `<a class="meta iv-hit" href="/interview.html">面试真题 ${n.interviewHits} 道</a>` : ''}
+        ${n.interviewHits > 0 ? `<a class="meta iv-hit" href="/node.html?id=${encodeURIComponent(n.id)}#interview">面试题 ${n.interviewHits} 道</a>` : ''}
         <div class="statuses" data-progress="${esc(n.id)}">
           ${STATUSES.map(
             (s) => `<button data-status="${s}" aria-pressed="${s === status}">${STATUS_LABELS[s]}</button>`

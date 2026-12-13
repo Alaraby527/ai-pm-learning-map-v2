@@ -56,6 +56,38 @@ function questionCard(w) {
   </div>`;
 }
 
+/**
+ * 真题卡：与自测题卡的区别只有「参考答案是整节原文」。
+ *
+ * 这里不需要再「先写」—— 错题本本来就是答完之后才进来的，
+ * 所以他看到的必然是自己那一版答案，配着模型判漏了哪几条。
+ */
+function interviewCard(z) {
+  const hit = new Set(z.hit ?? []);
+  const points = (z.keyPoints ?? [])
+    .map(
+      (point, j) =>
+        `<li class="${hit.has(j) ? 'ok' : 'err'}">${hit.has(j) ? '答到了' : '漏了'}：${esc(point)}</li>`
+    )
+    .join('');
+  return `<div class="qa">
+    <div class="qa-head">
+      <span class="badge">面试题</span>
+      <span class="qa-q">${esc(z.title)}</span>
+      <span class="due-line">${esc(fmtDate(z.at))}</span>
+    </div>
+    <div class="qa-body">
+      <p class="sub">你当时写的：</p>
+      <p class="qa-write-ro">${esc(z.text)}</p>
+      <ul class="qa-points">${points}</ul>
+      ${z.note ? `<p class="qa-judge-note">模型当时的判断：「${esc(z.note)}」</p>` : ''}
+      ${z.answerLine ? `<p class="answer-line"><b>正确答案</b>${esc(z.answerLine)}</p>` : ''}
+      ${z.answerHtml ? `<div class="qa-answer-body">${z.answerHtml}</div>` : ''}
+      <p class="table-note"><a href="/wiki.html?path=${encodeURIComponent(z.path)}">读原文 →</a></p>
+    </div>
+  </div>`;
+}
+
 function quizCard(z) {
   return `<div class="quiz">
     <div class="quiz-head">
@@ -83,15 +115,19 @@ async function main() {
   const body = await res.json();
   const questions = body.questions ?? [];
   const quiz = body.quiz ?? [];
+  const interview = body.interview ?? [];
 
   $('#counts').textContent =
-    questions.length + quiz.length === 0
+    questions.length + quiz.length + interview.length === 0
       ? '现在没有错题。'
-      : `共 ${body.total} 条：问答题 ${questions.length} 条，客观题 ${quiz.length} 条。`;
+      : `共 ${body.total} 条：问答题 ${questions.length} 条，客观题 ${quiz.length} 条，面试真题 ${interview.length} 条。`;
 
   $('#questions').innerHTML = questions.length
     ? questions.map(questionCard).join('')
     : empty('问答题这一半是空的 —— 要么还没做过闭卷自测，要么每次都把要点答全了。');
+  $('#interview').innerHTML = interview.length
+    ? interview.map(interviewCard).join('')
+    : '<p class="empty">没有答漏过的面试真题。答过就漏、漏了就进来 —— 这里空着说明真题你都答到了。</p>';
   $('#quiz').innerHTML = quiz.length
     ? quiz.map(quizCard).join('')
     : empty('客观题这一半是空的 —— 要么还没答过，要么最后一轮都答对了。');

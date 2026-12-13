@@ -9,7 +9,7 @@ import { LAYERS } from './seed/layers.mjs';
 import { NODES, DEPS } from './seed/nodes.mjs';
 import { RESOURCES, NODE_RESOURCES, VERIFIED_AT } from './seed/resources.mjs';
 import { loadLessons } from './seed/lessons.mjs';
-import { isStale, viewRange, VIEW_DEFAULT, wikiSectionLabel, wikiDirLabel, JUDGE_DEFAULTS, INTERVIEW_SECTION, INTERVIEW_META_NODES } from '../../packages/contracts/index.mjs';
+import { isStale, viewRange, VIEW_DEFAULT, wikiSectionLabel, wikiDirLabel, JUDGE_DEFAULTS, INTERVIEW_SECTION } from '../../packages/contracts/index.mjs';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS layers (
@@ -443,73 +443,12 @@ export function interviewDocsForNode(db, nodeId) {
   ensureWiki(db);
   return db
     .prepare(
-      `SELECT d.path, d.title, d.chars, nw.note
+      `SELECT d.id AS docId, d.path, d.title, d.chars, nw.note
            FROM node_wiki nw JOIN wiki_docs d ON d.id = nw.doc_id
           WHERE nw.node_id = ? AND d.section = ?
           ORDER BY d.title`
     )
     .all(nodeId, INTERVIEW_SECTION);
-}
-
-/**
- * 真题倒推的整张表：每个节点 × 被问到几道 × 分别是哪几道 × 学没学。
- *
- * 排序只看 hitCount（多的在前），同数按层与 id —— 顺序必须确定，
- * 否则同一份数据两次打开给出两种「重点」，那就没人信了。
- */
-export function buildInterviewPriority(db) {
-  ensureWiki(db);
-  const rows = db
-    .prepare(
-      `SELECT n.id, n.title, n.est_minutes AS estMinutes, n.layer_id AS layerId, l.ordinal AS layerOrdinal,
-              COALESCE(p.status,'todo') AS status
-         FROM nodes n
-         JOIN layers l ON l.id = n.layer_id
-         LEFT JOIN progress p ON p.node_id = n.id
-         JOIN node_wiki nw ON nw.node_id = n.id
-         JOIN wiki_docs d ON d.id = nw.doc_id AND d.section = ?
-        GROUP BY n.id`
-    )
-    .all(INTERVIEW_SECTION);
-
-  const docsByNode = new Map();
-  for (const d of db
-    .prepare(
-      `SELECT nw.node_id AS nodeId, d.path, d.title
-           FROM node_wiki nw JOIN wiki_docs d ON d.id = nw.doc_id
-          WHERE d.section = ?
-          ORDER BY d.title`
-    )
-    .all(INTERVIEW_SECTION)) {
-    if (!docsByNode.has(d.nodeId)) docsByNode.set(d.nodeId, []);
-    docsByNode.get(d.nodeId).push({ path: d.path, title: d.title });
-  }
-
-  const isMeta = new Set(INTERVIEW_META_NODES);
-  const nodes = rows
-    .filter((r) => !isMeta.has(r.id))
-    .map((r) => {
-      const docs = docsByNode.get(r.id) ?? [];
-      return {
-        id: r.id,
-        title: r.title,
-        estMinutes: r.estMinutes,
-        layerId: r.layerId,
-        layerOrdinal: r.layerOrdinal,
-        status: r.status,
-        hitCount: docs.length,
-        docs,
-      };
-    })
-    .sort((a, b) => b.hitCount - a.hitCount || a.layerOrdinal - b.layerOrdinal || (a.id < b.id ? -1 : 1));
-
-  // 元节点单独报，不混进排序 —— 排掉不等于删掉。
-  const meta = rows
-    .filter((r) => isMeta.has(r.id))
-    .map((r) => ({ id: r.id, title: r.title, hitCount: (docsByNode.get(r.id) ?? []).length }));
-
-  const totalDocs = db.prepare('SELECT COUNT(*) AS c FROM wiki_docs WHERE section = ?').get(INTERVIEW_SECTION).c;
-  return { totalDocs, nodes, meta };
 }
 
 export function getMap(db, { view = VIEW_DEFAULT } = {}) {
@@ -595,10 +534,30 @@ export function getNode(db, id) {
     .all(id);
   const progress = db.prepare('SELECT status FROM progress WHERE node_id = ?').get(id);
   // 真题清单跟着节点走：节点页要能直接说「这块被问过 N 次，具体是这几道」。
-  const interview = { hitCount: 0, docs: [] };
-  const docs = interviewDocsForNode(db, id);
+  const interview = { hitCount: 0, practiceCount: 0, docs: [] };
+  // 每道真题只带「能不能练 / 几条要点 / 上次练成什么样」，参考答案全文在判读时再取 ——
+  // 一个节点最多挂 12 道题，把 12 份正文塞进首屏 payload 只会让页面更慢。
+  const docs = interviewDocsForNode(db, id).map((d) => {
+    const qa = getInterviewQa(db, d.docId);
+    const last = lastInterviewAttempt(db, d.docId);
+    return {
+      ...d,
+      hasAnswer: Boolean(qa?.hasAnswer),
+      // 要点要下发：作答框得把这几条画成勾选框，不然「判我漏了哪条」就没有可勾的东西。
+      // 参考答案**不**下发 —— 那是要看答案那一步才给的（闭卷）。
+      keyPoints: qa?.keyPoints ?? [],
+      keyPointCount: qa?.keyPoints?.length ?? 0,
+      difficulty: qa?.difficulty ?? null,
+      stars: qa?.stars ?? null,
+      frequency: qa?.frequency ?? null,
+      attempt: last
+        ? { text: last.text, hit: last.hit, missed: last.missed, note: last.note, at: last.at, error: last.error }
+        : null,
+    };
+  });
   interview.docs = docs;
   interview.hitCount = docs.length;
+  interview.practiceCount = docs.filter((d) => d.hasAnswer).length;
   return { node: { ...node, status: progress?.status ?? 'todo' }, layer, prereqs, unlocks, resources, interview };
 }
 
@@ -1354,6 +1313,35 @@ CREATE TABLE IF NOT EXISTS wiki_upstream (
   removed_json TEXT NOT NULL DEFAULT '[]',
   error TEXT
 );
+-- 真题的可判读结构（2026-12-13）：从 wiki_docs.markdown 的「## 考察点 / ## 参考答案」拆出来。
+-- 为什么单独成表而不是给 wiki_docs 加列：这两样是**派生数据**，随时可以从 markdown 重算，
+-- 而 wiki_docs 是上游原文的快照，它不该被本站的解析结果污染。重算脚本：scripts/parse-interview.mjs
+-- has_answer=0 表示「这篇只读」（考察点不足 2 条，或没有参考答案）——不是解析失败。
+CREATE TABLE IF NOT EXISTS interview_qa (
+  doc_id INTEGER PRIMARY KEY,
+  key_points_json TEXT NOT NULL,
+  answer_line TEXT,
+  answer_html TEXT,
+  difficulty TEXT,
+  stars INTEGER,
+  frequency TEXT,
+  has_answer INTEGER NOT NULL DEFAULT 0,
+  parsed_at TEXT NOT NULL
+);
+-- 真题作答（2026-12-13）：与 question_attempt 分开，因为真题的键是 doc_id 不是 ordinal。
+-- key_points_json 存**当时那一版**要点：原文改了以后，历史作答仍能对账「当时算我说到了第几条」。
+CREATE TABLE IF NOT EXISTS interview_attempt (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doc_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  hit_json TEXT NOT NULL,
+  key_points_json TEXT NOT NULL,
+  note TEXT,
+  model TEXT,
+  error TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_interview_attempt ON interview_attempt(doc_id);
 `;
 const wikiReady = new WeakSet();
 function ensureWiki(db) {
@@ -1361,6 +1349,148 @@ function ensureWiki(db) {
     db.exec(WIKI_SCHEMA);
     wikiReady.add(db);
   }
+}
+
+/** 写入/更新一篇真题的可判读结构。幂等：同一份 markdown 跑两次结果一样。 */
+export function upsertInterviewQa(db, docId, qa, { now = new Date() } = {}) {
+  ensureWiki(db);
+  db.prepare(
+    `INSERT INTO interview_qa (doc_id,key_points_json,answer_line,answer_html,difficulty,stars,frequency,has_answer,parsed_at)
+     VALUES (?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(doc_id) DO UPDATE SET
+       key_points_json=excluded.key_points_json, answer_line=excluded.answer_line,
+       answer_html=excluded.answer_html, difficulty=excluded.difficulty, stars=excluded.stars,
+       frequency=excluded.frequency, has_answer=excluded.has_answer, parsed_at=excluded.parsed_at`
+  ).run(
+    docId,
+    JSON.stringify(qa.keyPoints ?? []),
+    qa.answerLine ?? null,
+    qa.answerHtml ?? null,
+    qa.difficulty ?? null,
+    qa.stars ?? null,
+    qa.frequency ?? null,
+    qa.hasAnswer ? 1 : 0,
+    now.toISOString()
+  );
+}
+
+function interviewQaShape(row) {
+  if (!row) return null;
+  return {
+    docId: row.doc_id,
+    path: row.path,
+    title: row.title,
+    keyPoints: JSON.parse(row.key_points_json ?? '[]'),
+    answerLine: row.answer_line ?? null,
+    answerHtml: row.answer_html ?? null,
+    difficulty: row.difficulty ?? null,
+    stars: row.stars ?? null,
+    frequency: row.frequency ?? null,
+    hasAnswer: Boolean(row.has_answer),
+  };
+}
+
+/** 一篇真题的可判读结构（不存在返回 null —— 调用方据此退回「只读」）。 */
+export function getInterviewQa(db, docId) {
+  ensureWiki(db);
+  return interviewQaShape(
+    db
+      .prepare(
+        `SELECT q.*, d.path, d.title FROM interview_qa q JOIN wiki_docs d ON d.id = q.doc_id WHERE q.doc_id = ?`
+      )
+      .get(docId)
+  );
+}
+
+/** 某个节点挂着的真题，带上可判读结构。顺序与倒推表一致：按标题排，稳。 */
+export function listInterviewQaForDocs(db, docIds) {
+  ensureWiki(db);
+  const ids = (docIds ?? []).filter(Number.isInteger);
+  if (!ids.length) return [];
+  const marks = ids.map(() => '?').join(',');
+  return db
+    .prepare(
+      `SELECT q.*, d.path, d.title FROM interview_qa q JOIN wiki_docs d ON d.id = q.doc_id
+        WHERE q.doc_id IN (${marks}) ORDER BY d.title`
+    )
+    .all(...ids)
+    .map(interviewQaShape);
+}
+
+/** 记一次真题作答。判读失败也记 —— 事后要能分清「模型判错」与「我答错」。 */
+export function recordInterviewAttempt(db, { docId, text, hit, keyPoints, note, model, error, now = new Date() }) {
+  ensureWiki(db);
+  db.prepare(
+    `INSERT INTO interview_attempt (doc_id,text,hit_json,key_points_json,note,model,error,at) VALUES (?,?,?,?,?,?,?,?)`
+  ).run(
+    docId,
+    String(text ?? ''),
+    JSON.stringify(hit ?? []),
+    JSON.stringify(keyPoints ?? []),
+    note ?? null,
+    model ?? null,
+    error ?? null,
+    now.toISOString()
+  );
+  return lastInterviewAttempt(db, docId);
+}
+
+export function lastInterviewAttempt(db, docId) {
+  ensureWiki(db);
+  const row = db
+    .prepare('SELECT * FROM interview_attempt WHERE doc_id = ? ORDER BY id DESC LIMIT 1')
+    .get(docId);
+  if (!row) return null;
+  const keyPoints = JSON.parse(row.key_points_json ?? '[]');
+  const hit = JSON.parse(row.hit_json ?? '[]');
+  return {
+    docId: row.doc_id,
+    text: row.text,
+    keyPoints,
+    hit,
+    missed: missedPoints(keyPoints.length, hit),
+    note: row.note,
+    model: row.model,
+    error: row.error,
+    at: row.at,
+  };
+}
+
+/**
+ * 错题本（真题那半本）：只列「最后一次作答仍漏了要点」的真题。
+ * 与问答题同一口径：重答全了就自己消失，不是「曾经错过」。
+ */
+export function listWrongInterview(db) {
+  ensureWiki(db);
+  return db
+    .prepare(
+      `SELECT a.doc_id AS docId, a.text, a.hit_json AS hitJson, a.key_points_json AS kpJson,
+              a.note, a.at, d.path, d.title, q.answer_line AS answerLine, q.answer_html AS answerHtml
+         FROM interview_attempt a
+         JOIN wiki_docs d ON d.id = a.doc_id
+         LEFT JOIN interview_qa q ON q.doc_id = a.doc_id
+        WHERE a.id = (SELECT MAX(id) FROM interview_attempt b WHERE b.doc_id = a.doc_id)
+        ORDER BY a.at DESC`
+    )
+    .all()
+    .map((r) => {
+      const keyPoints = JSON.parse(r.kpJson ?? '[]');
+      const hit = JSON.parse(r.hitJson ?? '[]');
+      return {
+        docId: r.docId,
+        path: r.path,
+        title: r.title,
+        text: r.text,
+        keyPoints,
+        hit,
+        missed: missedPoints(keyPoints.length, hit),
+        note: r.note,
+        answerLine: r.answerLine ?? null,
+        answerHtml: r.answerHtml ?? null,
+        at: r.at,
+      };
+    })
+    .filter((r) => r.missed.length > 0);
 }
 
 export function countWikiRows(db) {

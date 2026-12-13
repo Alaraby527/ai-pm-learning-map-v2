@@ -4,7 +4,7 @@ import {
   LAYER_IDS, DEPTHS, TRACKS, KINDS, ROLES, VERDICTS, SYNC_KINDS, STATUSES,
   VIEWS, VIEW_DEFAULT, VIEW_LAYER_RANGE, VIEW_SCOPE, viewRange, isView,
   isStale, capacityMinutes, validateMapPayload, validatePlanPayload, assertEnum,
-  validateInterviewPayload, INTERVIEW_SECTION,
+  validateNodeInterview, INTERVIEW_SECTION,
 } from '../packages/contracts/index.mjs';
 
 test('枚举取值与 AGENTS.md 锁定的一致', () => {
@@ -186,18 +186,6 @@ test('知识库导航：页面不许再抄一份目录名，id 必须和契约�
   }
   // 左栏不能只活在宽屏上：窄屏要留一个能拉开它的入口
   assert.ok(html.includes('id="wiki-nav-toggle"'), '窄屏要有「目录」按钮');
-});
-
-test('validateInterviewPayload：计数与清单对不上就是错', () => {
-  const ok = { totalDocs: 3, nodes: [{ id: 'a-rag', estMinutes: 45, hitCount: 1, docs: [{ path: 'x.md', title: 'x' }] }] };
-  assert.deepEqual(validateInterviewPayload(ok), []);
-  assert.ok(validateInterviewPayload({ ...ok, nodes: [{ id: 'a-rag', estMinutes: 45, hitCount: 2, docs: [{ path: 'x.md', title: 'x' }] }] }).length > 0);
-});
-
-test('validateInterviewPayload：字段缺失一律报出来，而不是静默当 0', () => {
-  assert.ok(validateInterviewPayload({}).length > 0);
-  assert.ok(validateInterviewPayload({ totalDocs: 1, nodes: [{ id: 'a' }] }).length > 0);
-  assert.ok(validateInterviewPayload({ totalDocs: 1.5, nodes: [] }).length > 0);
 });
 
 test('INTERVIEW_SECTION 是面试真题分区，不是随手写的字面量', () => {

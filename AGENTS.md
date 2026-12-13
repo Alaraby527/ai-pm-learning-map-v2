@@ -35,6 +35,8 @@
 - 候选：`candidates(id, full_name, stars, pushed_at, score, verdict, reason, discovered_at, reviewed_at)`
 - 同步记录：`sync_runs(id, kind, started_at, finished_at, fetched, changed, failed, error)`
 - 进度：`progress(node_id, status, updated_at)`
+- 面试真题解析（2026-12-13 新增）：`interview_qa(doc_id PK, key_points_json, answer_line, answer_html, difficulty, stars, frequency, has_answer, parsed_at)` —— 只对 `section='04-interview'` 的篇目有行，解析结果逐字来自原文
+- 面试真题作答（2026-12-13 新增）：`interview_attempt(id, doc_id, text, hit_json, key_points_json, note, model, error, at)` —— 每次作答一行，错题本按每道题**最近一行**判
 - 课程（2026-12-09 新增）：`node_lessons(node_id, why, concepts_json, digest_json, task_json, template_json, recap_checks_json, deep_read_json, authored_at)`
 - 自测题：`node_questions(id, node_id, q, answer_line, a, key_points, level, ordinal)`
 - 客观题（2026-12-10 新增）：`node_quiz(id, node_id, kind, q, options_json, answer, explain, ordinal)`，`UNIQUE(node_id, ordinal)`
@@ -108,18 +110,23 @@
   - **勾永远是用户能改的**：模型只做预勾，最终记进 `question_attempt.hit_json` 的是他确认过的那一版。界面必须写明「机器会判错，以你自己的判断为准」
   - 每次判读（含失败）都记 `judge_runs`，错题本按这道题读最近一条 —— 模型判错了要能事后查得到，否则「它说我漏了这条」只能是印象
   - 判读走 `fetch` + `AbortSignal.timeout(JUDGE_TIMEOUT_MS)`，不引 SDK。冒烟脚本只在**没配 Key** 时才走这条路：配了 Key 还跑，就是拿他的 token 做回归
-- **用面试真题倒推重点**（2026-12-13 用户要求原话：「其实可以通过面试真题倒推重点是什么，然后在面试题里涉及的名词等，其实就是知识点，这样可以辅助我们学习计划的优先级是什么」）。落地成一张独立的表（`/interview.html`），**不重排学习计划**：
-  - **命中数只来自 `node_wiki` 里人工挂的那 155 条真题映射**，禁止用关键词或正则去「猜」权重。猜出来的数字最难查：它变了，没人能说清是哪篇真题、哪句话加上去的。真题标题本身就是人工写的知识点短语，点开即原文，这已经满足「名词即知识点」
-  - **`hitCount` 必须等于 `docs.length`**：一个数字配一份清单，对不上就是有一半在说谎。契约 `validateInterviewPayload` 钉死这条，`/api/interview` 自己先校验，不通过就 500
-  - **元节点（`INTERVIEW_META_NODES`，现在是 `s-interview`）不参与排序，但必须报出来**。理由：31 道面经全挂在「AI PM 面试题库与答法」名下，它一参与排序，倒推表第一名永远是它，「该先学什么」的答案就变成「先学怎么面试」—— 这是元问题不是重点。排掉不等于删掉，`meta` 字段照报
-  - **分区常量 `INTERVIEW_SECTION = '04-interview'` 只有一处**（在 `packages/contracts/index.mjs`）。写成字面量散在各处，上游哪天改分区名，就只有一部分代码静默地算成 0——0 看起来像「一道真题都没有」
-  - **不重排计划**：`apps/api/plan.mjs` 的 `topoSort` 按 `[层序, -时长, id]` 排，顺序是硬依赖驱动的，且本文件已钉死「推进表与日计划必须是同一个顺序」。把面试权重插进 rank 会打乱层序，风险大于收益。要做「先学被问得最多的」，就新开一档视图，别偷偷改现有顺序
-  - **命中数可以显示在计划上，但不能参与排序**：`buildPlan` 与 `buildWeeks` 的每个节点带 `interviewHits`（只用于「这天含金量高」的标注，两处必须同口径，`tests/interview.test.mjs` 有一条「把 node_wiki 删空后顺序必须不变」的护栏盯着）。**计划里的节点集合包含元节点**，所以对账口径要 `nodes + meta`，只比 `nodes` 会把 `s-interview` 报成不一致
+- **面试真题长在地图里，是一条闭环，不是一张排行榜**（2026-12-13 第二次拍板，**取代**同日的「独立倒推表」那一版）。用户原话：「真题倒推也是一样的，要有闭环，先输入答案，然后AI判断差什么，然后给正确答案然后错题。就是这部分不该单独列出来，应该是放在地图里的，只不过重点可以highlight一下，注明一下这个是面试题这样」：
+  - **顺序是死的**：写 → 模型判（或自己勾）→ 看答案 → 漏的进错题本。`/interview.html`、`/interview.js`、`/api/interview` **已删除并回 404**，删掉就是为了不留「绕过作答直接看答案」的后门。重建它等于把闭环又拆回排行榜
+  - **闭卷靠接口保证，不靠自制力**：`/api/node/:id` 的 `interview.docs[]` **不得出现 `answerHtml`**，只给 `keyPoints`（画勾选框要它）与 `attempt`。答案只在 `POST /api/interview/check` 的响应里给。契约 `validateNodeInterview` 把「出现 answerHtml」直接判错
+  - **两个 POST 分工**：`/api/interview/answer`（让模型判，只回 covered/missed/note + 要点）；`/api/interview/check`（自己勾或确认模型的预勾，回 hit/missed + `answerLine` + `answerHtml`）。**存过才算答过**，这是「先写再给答案」的机器保障
+  - **没配 Key 是正常状态**：`state='unconfigured'` 回 200 并退回自己勾，优先级与自测题判读那条相同。外部服务不可用绝不能卡住学习
+  - **越界下标一律丢掉**：模型给的、或者 DOM 里被篡改的 `hit` 都要过范围与去重，否则「多勾一个不存在的号」会被算成答到了
+  - **一道真题可以被多个节点挂**（一道题连着问几个知识点是常态）。`hitCount` == 该节点挂着的真题条数，**不是**全库篇数；`interviewHits`（计划/周表/地图）与它必须同口径
+  - **`hitCount` 必须等于 `docs.length`**，`practiceCount` 必须等于其中 `has_answer=1` 的条数：一个数字配一份清单，对不上就是有一半在说谎。`/api/node/:id` 自己先校验，不通过就 500
+  - **元节点（`INTERVIEW_META_NODES`，现在是 `s-interview`）不做「重点高亮」**。它命中最多，但它问的是「怎么面试」，一高亮，地图上最显眼的卡永远是「先学怎么面试」。判定统一走 `apps/web/index.js` 的 `hot(n)`，别在前端另写名单
+  - **不重排计划**：`apps/api/plan.mjs` 的 `topoSort` 按 `[层序, -时长, id]` 排。`buildPlan` 与 `buildWeeks` 的每个节点带 `interviewHits`，**只用于标注**，两处必须同口径；`tests/interview.test.mjs` 有一条「把 `node_wiki` 删空后顺序必须不变」的护栏盯着
+  - **分区常量 `INTERVIEW_SECTION = '04-interview'` 只有一处**（`packages/contracts/index.mjs`）。写成字面量散在各处，上游改名后只有一部分代码静默地算成 0 —— 0 看起来像「一道真题都没有」
   - 周表接口是 **`/api/plan/weeks`**，不是 `/api/weeks`（写错了会拿到 `{error}`，然后两边的 `undefined` 比出一个假的「不一致」）
-  - **同一篇真题在一页上只能出现一次**：节点页新增「面试真题（被问过 N 次）」区块，`renderWikiDocs` 就必须把 `section === INTERVIEW_SECTION` 的篇目滤掉，否则「知识库原文」与「面试真题」两节抢同一份内容
-  - **导航 8 个页面都要有入口**（首页 / 计划 / 真题倒推 / 知识库 / 错题本 / 候选池 / 设置 / 节点），导航是逐页复制的，加一项就要八处一起改
-  - `scripts/smoke-interview.mjs` 用 CDP 真点一遍（展开 / 收起 / 换筛选 / 名次不跳）。静态 DOM 只能证明条目画出来了，证不了点击真的展开 —— 而「渲染函数」与「点击处理」是两条路，坏了只有一条会坏
-  - 验收 `layerInterview()` 盯的是**数字能对账**：`totalDocs` == 库里真题篇数、`nodes + meta` 的命中总数 == `node_wiki` 映射条数、每一篇都能在 `wiki_docs` 里按同一分区查到、地图卡片的 `interviewHits` 与倒推表同一口径、倒推页执行完 JS 后的条目数 == API 返回的节点数
+  - **同一篇真题在一页上只能出现一次**：节点页的「面试真题」区块与「知识库原文」区块不能抢同一份内容，`renderWikiDocs` 必须滤掉 `section === INTERVIEW_SECTION` 的篇目
+  - **原文没给参考答案的篇目是「只读」**：画标题与原文链接，不画作答框。「点了没反应的框」比没有框更劝退
+  - `scripts/smoke-interview-loop.mjs` 用 CDP 真点一遍（写 → 判 → 勾 → 存 → 刷新 → 错题本 → 地图徽章）。验收 `layerInterview()` 盯的是**能对账**：地图命中总数 == `node_wiki` 真题映射条数、每个节点 `hitCount`/`practiceCount` 与库里一致、接口里没有 `answerHtml`、可判篇目才有作答框、错题本条数 == 「最近一次没答全」的记录数
+  - **解析（`scripts/parse-interview.mjs`）只认原文里已有的「考察点 / 参考答案」**，不编要点；`hasAnswer` 要求 2–12 条要点且有答案正文，达不到就算只读。`answerLine` 落库前要剥掉 `**` 与反引号，否则页面会印出源码星号
+
 
 - **外部知识库原文的许可**（2026-12-10 用户拍板入库）：`wiki_docs` 的正文来自 `archlizheng/AIPM-Wiki`，许可 **CC BY-NC-SA 4.0（署名 / 非商用 / 相同方式共享）**。因此：
   - 来源与许可随行进表（`source` / `license` / `source_url`），**页面上必须显示署名与许可，并保留可点开的原文链接**（用户要求：内容站内读完，但原链接必须还在）

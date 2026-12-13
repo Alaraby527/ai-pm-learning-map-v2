@@ -25,12 +25,28 @@ function fmtDate(iso) {
 }
 
 /** 有标题的分段。第四段起都是「学完就读得懂」的内容，不许出现外链。 */
-function section(title, body, extra = '') {
-  return `<div class="block">
+function section(title, body, extra = '', id = '') {
+  return `<div class="block"${id ? ` id="${esc(id)}"` : ''}>
     <div class="section-title">${esc(title)}</div>
     ${extra}
     ${body}
   </div>`;
+}
+
+/**
+ * 真题这一段连着标题一起给：没有真题就整段不出现。
+ *
+ * 标题里带命中数（「被问过 7 次」），因为「重不重要」全靠这个数 ——
+ * 只写「面试真题」的话，7 次和 1 次看起来一样重。
+ */
+function interviewBlock(iv) {
+  if (!iv?.hitCount) return '';
+  return section(
+    `面试真题（被问过 ${iv.hitCount} 次）`,
+    renderInterview(iv),
+    '<p class="sub">这些是真实面试里问到过这个知识点的原题。先写下你的答案，让 AI 判你漏了什么，再对参考答案 —— 没答到的要点会进错题本。要点与参考答案都逐字来自原文，不是模型编的。</p>',
+    'interview'
+  );
 }
 
 function resourceRow(r) {
@@ -316,17 +332,30 @@ async function answerQuiz(box, item, nodeId, chosen) {
 }
 
 /** ⑦ 三句话复述：自己讲一遍 + 按判据自评，这是「学会」与「看懂」的分界线。 */
+/** 发一次 JSON 并统一成 { ok, status, body } —— 三个调用点原本各自写一遍，错一处就多一处漏判。 */
+async function postJson(url, payload) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return { ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) };
+}
+
 /**
- * 把自测题的「写 → 对要点 → 看答案」三步接上。
+ * 「写 → 判 → 勾 → 看答案」的通用内核。
  *
- * 三处故意的约束：
+ * 自测题与面试真题走的必须是同一条路（用户 2026-12-13：「真题倒推也是一样的，要有闭环」），
+ * 所以内核只认四件事：怎么取 id、往哪判、往哪存、答案长什么样。两者只在最后一步分叉。
+ *
+ * 四处故意的约束：
  *  1. 一个字都不写就不给展开要点 —— 否则「先写」这一步形同虚设，还是直接看答案。
  *  2. 要点展开后正文锁成只读。看完要点再回去改，改的就是抄，不是回忆。
- *  3. 想重写就点「重做这题」：清空重来，之前那条作答要到重新提交才被覆盖。
- *     这和客观题回放时不禁用选项是同一条规矩 —— 第一遍答错的人得翻得了身。
+ *  3. **答案要等服务端点头才给**。连不上就宁可不给 —— 偷偷露出来等于又变回「直接给答案」。
+ *  4. 想重写就点「重做这题」：清空重来。第一遍答错的人得翻得了身。
  */
-function bindAnswers(nodeId) {
-  for (const box of $$('.qa[data-ordinal]')) {
+async function bindQa(selector, flow) {
+  for (const box of $$(selector)) {
     const write = box.querySelector('.qa-write');
     const reveal = box.querySelector('.qa-reveal');
     const self = box.querySelector('.qa-self');
@@ -338,9 +367,9 @@ function bindAnswers(nodeId) {
     const result = box.querySelector('.qa-result');
     const judgeNote = box.querySelector('.qa-judge-note');
     const points = () => Array.from(box.querySelectorAll('input[data-point]'));
-    const ordinal = () => Number(box.dataset.ordinal);
+    const id = flow.idOf(box);
 
-    /** 打开要点清单。`fromModel` 为真时由调用方先把勾打上、把话说清。 */
+    /** 打开要点清单。`hint` 是「现在该干什么」的一句话。 */
     const openCheck = (hint) => {
       write.readOnly = true;
       check.hidden = false;
@@ -356,12 +385,6 @@ function bindAnswers(nodeId) {
       judgeNote.dataset.tone = tone ?? '';
     };
 
-    /**
-     * 「让 AI 判我漏了什么」——用户 2026-12-13 要的就是这一步。
-     *
-     * 三种结果都必须让流程走下去：判成了就预勾；没配 Key 或模型挂了就说清楚原因、
-     * 退回自己勾。**绝不允许**因为外部服务不可用而卡在这里 —— 那是拿别人的故障罚自己。
-     */
     reveal.addEventListener('click', async () => {
       if (!write.value.trim()) {
         state.textContent = '先写点什么再判 —— 一个字不写就展开，还是等于直接看答案。';
@@ -371,15 +394,10 @@ function bindAnswers(nodeId) {
       reveal.disabled = true;
       reveal.textContent = '正在判…';
       try {
-        const r = await fetch('/api/answer/judge', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ nodeId, ordinal: ordinal(), text: write.value }),
-        });
-        const body = await r.json().catch(() => ({}));
-        if (!r.ok) {
+        const { ok, status, body } = await flow.judge(id, write.value);
+        if (!ok) {
           openCheck('判不了，先自己勾。');
-          setJudgeNote(`判不了：${body.error ?? r.status}。先自己勾，不影响后面。`, 'warn');
+          setJudgeNote(`判不了：${body.error ?? status}。先自己勾，不影响后面。`, 'warn');
           return;
         }
         if (body.state === 'ok') {
@@ -424,7 +442,7 @@ function bindAnswers(nodeId) {
       for (const c of points()) c.checked = false;
       check.hidden = true;
       // 重做必须真的把答案从 DOM 里清掉，不能只 `hidden`。
-      // 留着的话，他按 F12 或者随手改一下属性就又能看见——那就等于没闭卷。
+      // 留着的话，他按 F12 或者随手改一下属性就又能看见 —— 那就等于没闭卷。
       answer.innerHTML = '';
       answer.hidden = true;
       reveal.hidden = false;
@@ -440,28 +458,18 @@ function bindAnswers(nodeId) {
       const hit = points().flatMap((c, j) => (c.checked ? [j] : []));
       save.disabled = true;
       try {
-        const r = await fetch('/api/answer', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ nodeId, ordinal: Number(box.dataset.ordinal), text: write.value, hit }),
-        });
-        const body = await r.json().catch(() => ({}));
-        if (!r.ok) {
-          result.textContent = `存不上：${body.error ?? r.status}`;
+        const { ok, status, body } = await flow.save(id, write.value, hit);
+        if (!ok) {
+          result.textContent = `存不上：${body.error ?? status}`;
           return;
         }
         // 答案在这时候才到手：服务端对没作答的题不下发答案。
-        answer.innerHTML = `<p class="answer-line"><b>正确答案</b>${esc(body.answerLine ?? '')}</p><p>${esc(
-          body.answer ?? '',
-        )}</p>`;
+        answer.innerHTML = flow.answer(body);
         answer.hidden = false;
-        result.textContent = body.wrong
-          ? `漏了 ${body.missed.length} 条 → 已进错题本，这个节点也排回了今天的复习队列。`
-          : '要点全答到了，这题过关，不进错题本。';
+        result.textContent = flow.saved(body);
         state.textContent = '';
       } catch (err) {
         // 闭卷的代价：答案要等服务端点头才给。存不上就拿不到，只能让他再点一次。
-        // 这里绝不能偷偷把答案露出来 —— 那等于又变回「直接给答案」。
         answer.hidden = true;
         result.textContent = `这次作答没存上，答案也没拿到（${err.message}）。再点一次「对完了，看答案」。`;
       } finally {
@@ -469,6 +477,43 @@ function bindAnswers(nodeId) {
       }
     });
   }
+}
+
+/** 自测题：按 (nodeId, ordinal) 存，与 node_questions / 错题本同一套键。 */
+function bindAnswers(nodeId) {
+  return bindQa('.qa[data-ordinal]', {
+    idOf: (box) => Number(box.dataset.ordinal),
+    judge: (ordinal, text) => postJson('/api/answer/judge', { nodeId, ordinal, text }),
+    save: (ordinal, text, hit) => postJson('/api/answer', { nodeId, ordinal, text, hit }),
+    answer: (body) =>
+      `<p class="answer-line"><b>正确答案</b>${esc(body.answerLine ?? '')}</p><p>${esc(body.answer ?? '')}</p>`,
+    saved: (body) =>
+      body.wrong
+        ? `漏了 ${(body.missed ?? []).length} 条 → 已进错题本，这个节点也排回了今天的复习队列。`
+        : '要点全答到了，这题过关，不进错题本。',
+  });
+}
+
+/**
+ * 面试真题：按 docId 存，与 interview_attempt 同一套键。
+ *
+ * 与自测题唯一的区别是「答案长什么样」：真题的答案是原文里那一整节参考答案（HTML），
+ * 不是一句 a。其余全走同一个内核 —— 两套流程分开写，只会在某天悄悄分叉，不会两边都坏。
+ */
+function bindInterviewAnswers() {
+  return bindQa('.qa[data-doc-id]', {
+    idOf: (box) => Number(box.dataset.docId),
+    judge: (docId, text) => postJson('/api/interview/answer', { docId, text }),
+    save: (docId, text, hit) => postJson('/api/interview/check', { docId, text, hit }),
+    answer: (body) =>
+      `${
+        body.answerLine ? `<p class="answer-line"><b>正确答案</b>${esc(body.answerLine)}</p>` : ''
+      }<div class="qa-answer-body">${body.answerHtml ?? ''}</div>`,
+    saved: (body) =>
+      (body.missed ?? []).length
+        ? `漏了 ${body.missed.length} 条 → 已进错题本，下次它还会出现在这里。`
+        : '要点全答到了，这道题过关，不进错题本。',
+  });
 }
 
 function renderRecap(lesson, recap) {
@@ -538,22 +583,96 @@ function renderWikiDocs(wiki) {
 }
 
 /**
- * 面试真题：这一节点在真实面试里被问过几次、具体是哪几道。
+ * 面试真题：这一节在真实面试里被问过几次、具体是哪几道，以及能不能当场练。
  *
- * 和「知识库原文」分开写，是因为它回答的问题不一样：原文是「读完你就懂了」，
- * 真题是「你懂了，但面试官会这么问」。放在这里，学完当场就能自测答不答得上来。
- * 计数为 0 就整节不出现 —— 写一句「暂无」只是占地方。
+ * 用户 2026-12-13 定下两条：
+ *   1. 必须有闭环 —— 「先输入答案，然后 AI 判断差什么，然后给正确答案然后错题」；
+ *   2. 不许单独成页 —— 它就长在节点页里，只是标出来「这是面试题」。
+ *
+ * 所以这里渲染成和自测题同一套 .qa 结构，按 docId 存，走同一个判读内核。
+ * 只读的篇目（面经 / 准备方法，原文没有「考察点」）不给作答框 —— 假装能判比不给更坏。
  */
 function renderInterview(iv) {
   if (!iv?.hitCount) return '';
+  const starText = (n) => (n ? '★'.repeat(n) : '');
+
   const items = iv.docs
-    .map((d) => `<li><a href="/wiki.html?path=${encodeURIComponent(d.path)}">${esc(d.title)}</a></li>`)
+    .map((d, i) => {
+      const meta = [starText(d.stars), d.difficulty, d.frequency ? `${d.frequency}频` : '']
+        .filter(Boolean)
+        .map((x) => `<span class="who">${esc(x)}</span>`)
+        .join('');
+
+      if (!d.hasAnswer) {
+        return `<div class="qa iv-qa" data-doc-id="${d.docId}" data-readonly="1">
+          <div class="qa-head">
+            <span class="badge badge-soft">面试题 ${i + 1}</span>
+            <span class="qa-q">${esc(d.title)}</span>
+            ${meta}
+          </div>
+          <div class="qa-body">
+            <p class="sub">这篇没有「考察点 / 参考答案」两节（是面经或准备方法），只能读不能判。
+              <a href="/wiki.html?path=${encodeURIComponent(d.path)}">读原文 →</a></p>
+          </div>
+        </div>`;
+      }
+
+      const prev = d.attempt;
+      const open = Boolean(prev);
+      const hit = new Set(prev?.hit ?? []);
+      const missedCount = (prev?.missed ?? []).length;
+      const points = d.keyPoints
+        .map(
+          (point, j) =>
+            `<label class="qa-point"><input type="checkbox" data-point="${j}"${
+              hit.has(j) ? ' checked' : ''
+            }><span>${esc(point)}</span></label>`
+        )
+        .join('');
+
+      return `<div class="qa iv-qa" data-doc-id="${d.docId}">
+        <div class="qa-head">
+          <span class="badge">面试题 ${i + 1}</span>
+          <span class="qa-q">${esc(d.title)}</span>
+          ${meta}
+        </div>
+        <div class="qa-body">
+          <textarea class="qa-write" rows="4"${open ? ' readonly' : ''} placeholder="面试官问你这个，你会怎么答？先写下来再对要点 —— 心里想一遍不算。">${esc(
+            prev?.text ?? ''
+          )}</textarea>
+          <div class="row-actions spaced">
+            <button class="btn btn-primary qa-reveal" type="button"${open ? ' hidden' : ''}>写完了，让 AI 判我漏了什么</button>
+            <button class="btn qa-self" type="button"${open ? ' hidden' : ''}>不用 AI，我自己勾</button>
+            <button class="btn qa-redo" type="button"${open ? '' : ' hidden'}>重做这题</button>
+            <span class="due-line qa-state">${open ? '这是你上次写的。想重写就点「重做这题」。' : ''}</span>
+          </div>
+          <div class="qa-check"${open ? '' : ' hidden'}>
+            <p class="qa-judge-note" hidden></p>
+            <p class="qa-lead">这道题该说到下面这几条。<b>机器勾过的你也可以改</b> —— 它只读你的字面意思，判错了算它的。</p>
+            ${points}
+            <div class="row-actions spaced">
+              <button class="btn btn-primary qa-save" type="button">对完了，看答案</button>
+              <span class="due-line qa-result">${
+                open ? (missedCount ? `上次漏了 ${missedCount} 条。` : '上次要点全答到了。') : ''
+              }</span>
+            </div>
+          </div>
+          <div class="qa-answer" hidden></div>
+          <p class="table-note">
+            ${
+              open
+                ? `上次作答：${esc(fmtDate(prev.at))}${missedCount ? `，漏了 ${missedCount} 条` : '，要点全答到了'}`
+                : '还没练过。'
+            }
+            <a href="/wiki.html?path=${encodeURIComponent(d.path)}">读这道题的原文 →</a>
+          </p>
+        </div>
+      </div>`;
+    })
     .join('');
-  return section(
-    `面试真题（被问过 ${iv.hitCount} 次）`,
-    `<ul class="req">${items}</ul>
-    <p class="table-note">这些是真实面试里问过的原题。学完这一节，试着不看答案把它们答一遍。</p>`
-  );
+
+  return `<div class="iv-list">${items}</div>
+    <p class="table-note">共 ${iv.hitCount} 道，其中 ${iv.practiceCount} 道能当场练（原文里有「考察点」与「参考答案」）。要点与参考答案都逐字来自原文，不是模型编的。</p>`;
 }
 
 async function main() {
@@ -616,7 +735,7 @@ async function main() {
         section('三句话复述', renderRecap(lesson, recap)),
         section('这次复习', renderReview(review)),
         section('深入阅读', renderDeepRead(lesson.deepRead, urlOf)),
-        renderInterview(interview),
+        interviewBlock(interview),
         renderWikiDocs(wiki),
       ].join('')
     : [
@@ -624,7 +743,7 @@ async function main() {
           '这一节点还没写课',
           '<div class="note">我先写了前两层共 20 个节点（PM 基本功 8 个 + AI 认知 12 个）的课，这一节点还没轮到 —— 现在以这个节点的课程为准去学，可以先去地图里挑写了课的节点。</div>'
         ),
-        renderInterview(interview),
+        interviewBlock(interview),
         renderWikiDocs(wiki),
       ].join('');
 
@@ -663,6 +782,7 @@ async function main() {
   bindLesson(node);
   bindQuiz(lesson?.quiz, node.id);
   bindAnswers(node.id);
+  bindInterviewAnswers();
 
   $('#prereqs').innerHTML = prereqs.length
     ? `<h2 class="section-title">先学这些</h2>

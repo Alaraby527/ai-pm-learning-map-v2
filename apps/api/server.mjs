@@ -7,15 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  getMap, getNode, getStats, listResources, listCandidates, getCandidate,
-  confirmCandidate, rejectCandidate, setProgress, getProgress,
-  listSyncRuns, lastSyncRun, initDb,
-  getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr,
-  searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows, wikiTree,
-  getUpstreamCheck,
-  recordQuizAttempt, listWrongQuiz, recordQuestionAttempt, listWrongAnswers,
-  getSettings, saveSettings, getJudgeConfig, recordJudgeRun, lastJudgeRun,
-  buildInterviewPriority,
+  getMap, getNode, getStats, listResources, listCandidates, getCandidate, confirmCandidate, rejectCandidate, setProgress, getProgress, listSyncRuns, lastSyncRun, initDb, getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr, searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows, wikiTree, getUpstreamCheck, recordQuizAttempt, listWrongQuiz, recordQuestionAttempt, listWrongAnswers, getSettings, saveSettings, getJudgeConfig, recordJudgeRun, lastJudgeRun, getInterviewQa, recordInterviewAttempt, lastInterviewAttempt, listWrongInterview
 } from './db.mjs';
 import { buildPlan, buildWeeks } from './plan.mjs';
 import { makeClient } from './github.mjs';
@@ -23,7 +15,7 @@ import { runMetadataSync, runDiscovery, needsSync, LOW_SCORE } from './sync.mjs'
 import { checkUpstream, checkIsFresh, pullMissing, linkNodes, freshnessSummary } from './wiki.mjs';
 import { describeCandidate } from './gloss.mjs';
 import { judgeAnswer, pingModel } from './judge.mjs';
-import { isStatus, isView, VIEW_DEFAULT, JUDGE_DEFAULTS, validateInterviewPayload } from '../../packages/contracts/index.mjs';
+import { isStatus, isView, VIEW_DEFAULT, JUDGE_DEFAULTS, validateNodeInterview } from '../../packages/contracts/index.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const WEB_ROOT = join(HERE, '..', 'web');
@@ -161,6 +153,12 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       }
       const data = getNode(db, id);
       if (!data) return json(res, 404, { error: `节点不存在：${id}` });
+      // 「被问过 N 次」与它下面那份清单是两个来源，对不上就 500 ——
+      // 页面照样能画，只是数字在说谎，而这比报错更难发现。
+      const ivErrs = validateNodeInterview(data.interview);
+      if (ivErrs.length) {
+        return json(res, 500, { error: `${id} 的真题数据自相矛盾：${ivErrs.join('；')}` });
+      }
       // 课、复述、复习卡三块都挂在这个端点里，节点页一次请求就能渲染完整。
       return json(res, 200, {
         ...data,
@@ -172,15 +170,6 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
     }
 
     // 复习队列：今天到期的卡（跨节点混排）。limit 只影响单个节点页旁边的「接下来复习」列表。
-    // 真题倒推：面试里被问得最多的知识点排前面。
-    // 数据只来自 node_wiki 里人工挂的真题映射，不猜关键词 —— 猜出来的权重没法对账。
-    if (pathname === '/api/interview' && req.method === 'GET') {
-      const data = buildInterviewPriority(db);
-      const errs = validateInterviewPayload(data);
-      if (errs.length) return json(res, 500, { error: `真题倒推数据自相矛盾：${errs.join('；')}` });
-      return json(res, 200, data);
-    }
-
     if (pathname === '/api/review' && req.method === 'GET') {
       const limit = Number(searchParams.get('limit') ?? 20);
       return json(res, 200, {
@@ -288,6 +277,80 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       return json(res, 200, result);
     }
 
+    // ── 真题作答：与问答题**同一条判读路** ──────────────────────
+    //
+    // 用户 2026-12-13：「真题倒推也是一样的，要有闭环，先输入答案，然后 AI 判断差什么，
+    // 然后给正确答案然后错题。」所以这里不另写一套判读，直接复用 judgeAnswer。
+    // 要点来自原文的「## 考察点」，不是模型生成的 —— 判读的依据必须能指回那句原文。
+    //
+    // 三条边界：
+    //   · 没配 Key → 200 + unconfigured，并且**照样把要点和参考答案给他**（退回自己勾）。
+    //   · 这篇只读（考察点不足 2 条）→ 400，说清为什么，不要假装能判。
+    //   · 判读失败也要把答案给出去 —— 答案本来就在原文里，不该被模型的可用性绑架。
+    if (pathname === '/api/interview/answer' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!Number.isInteger(body.docId)) return json(res, 400, { error: '缺少 docId（哪一道真题）' });
+      const qa = getInterviewQa(db, body.docId);
+      if (!qa) return json(res, 404, { error: `没有这道真题：${body.docId}` });
+
+      if (!qa.hasAnswer) {
+        return json(res, 400, {
+          error: '这篇没有「考察点 / 参考答案」两节，只能读不能判 —— 它是面经或准备方法，不是一道题。',
+        });
+      }
+      if (typeof body.text !== 'string') return json(res, 400, { error: '缺少 text（你的答案）' });
+
+      const result = await judgeAnswer({
+        config: getJudgeConfig(db),
+        question: qa.title,
+        keyPoints: qa.keyPoints,
+        text: body.text,
+      });
+
+      // 自己勾也要落库：否则「我答过了」这件事只在这一次会话里成立，刷新就没了。
+      // unconfigured 例外 —— 那次根本没调模型，记下来会变成一条「模型说：空」的假证据。
+      if (result.state !== 'unconfigured') {
+        recordInterviewAttempt(db, {
+          docId: body.docId,
+          text: body.text,
+          hit: result.covered,
+          keyPoints: qa.keyPoints,
+          note: result.note,
+          model: result.model,
+          error: result.error,
+        });
+      }
+      // 只回判读结果，**不回答案**：答案在 /api/interview/check 那一步才给。
+      return json(res, 200, { ...result, keyPoints: qa.keyPoints, title: qa.title });
+    }
+
+    // ── 真题「不用 AI，我自己勾」 ────────────────────────────────
+    // 与问答题同一条降级路径：模型不可用时流程不能断，但记录仍要走同一个表。
+    if (pathname === '/api/interview/check' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!Number.isInteger(body.docId)) return json(res, 400, { error: '缺少 docId（哪一道真题）' });
+      const qa = getInterviewQa(db, body.docId);
+      if (!qa) return json(res, 404, { error: `没有这道真题：${body.docId}` });
+      if (!Array.isArray(body.hit)) return json(res, 400, { error: '缺少 hit（你勾了哪几条）' });
+      const hit = body.hit.filter((i) => Number.isInteger(i) && i >= 0 && i < qa.keyPoints.length);
+      recordInterviewAttempt(db, {
+        docId: body.docId,
+        text: String(body.text ?? ''),
+        hit,
+        keyPoints: qa.keyPoints,
+        note: null,
+        model: null,
+        error: null,
+      });
+      return json(res, 200, {
+        state: 'ok',
+        hit,
+        missed: qa.keyPoints.map((_, i) => i).filter((i) => !hit.includes(i)),
+        answerLine: qa.answerLine,
+        answerHtml: qa.answerHtml,
+      });
+    }
+
     // 设置：读出来的**永远不含明文 Key**（见 db.mjs getSettings 的注释）。
     if (pathname === '/api/settings' && req.method === 'GET') {
       return json(res, 200, { ...getSettings(db), defaults: JUDGE_DEFAULTS });
@@ -316,7 +379,17 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         judge: lastJudgeRun(db, q.nodeId, q.ordinal),
       }));
       const quiz = listWrongQuiz(db);
-      return json(res, 200, { total: questions.length + quiz.length, questions, quiz, quizTotal: quiz.length });
+      // 真题与自测题是两条独立的路（各存各的表），错题本里必须并排出现 ——
+      // 只在其中一个里记错，另一个就会永远是空的，而空看起来像「都答对了」。
+      const interview = listWrongInterview(db);
+      return json(res, 200, {
+        total: questions.length + quiz.length + interview.length,
+        questions,
+        quiz,
+        quizTotal: quiz.length,
+        interview,
+        interviewTotal: interview.length,
+      });
     }
 
     if (pathname === '/api/plan' && req.method === 'GET') {
@@ -525,7 +598,7 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'no-store' });
         return res.end(buf);
       }
-      if (['/node.html', '/plan.html', '/interview.html', '/candidates.html', '/wiki.html', '/wrong.html', '/settings.html'].includes(url.pathname)) {
+      if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html', '/wrong.html', '/settings.html'].includes(url.pathname)) {
         return await renderPage(res, url.pathname.slice(1), {
           stats: getStats(db),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,

@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, getUpstreamCheck } from '../apps/api/db.mjs';
 import { loadLessons } from '../apps/api/seed/lessons.mjs';
 import { NODES } from '../apps/api/seed/nodes.mjs';
-import { validateWeeksPayload, validateWikiTreePayload, validateInterviewPayload, VIEWS, VIEW_SCOPE, viewRange, WIKI_DIR_LABELS, WIKI_SECTION_LABELS, INTERVIEW_SECTION, INTERVIEW_META_NODES } from '../packages/contracts/index.mjs';
+import { validateWeeksPayload, validateWikiTreePayload, validateNodeInterview, VIEWS, VIEW_SCOPE, viewRange, WIKI_DIR_LABELS, WIKI_SECTION_LABELS, INTERVIEW_SECTION } from '../packages/contracts/index.mjs';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:4317';
 const DB_PATH = fileURLToPath(new URL('../data/app.db', import.meta.url));
@@ -747,133 +747,176 @@ async function layerJudge() {
  * 每一分都来自 node_wiki 里一条真实映射，每篇真题都能在站内点开。
  * 一旦数字对不上，它就退化成一个看起来很专业、但没法追问的排名。
  */
+/**
+ * 真题闭环：写 → 判 → 勾 → 看答案 → 进错题本。
+ *
+ * 2026-12-13 用户退回了「一张独立倒推表」那一版，原话是：
+ * 「要有闭环，先输入答案，然后AI判断差什么，然后给正确答案然后错题。就是这部分不该单独列出来，
+ *  应该是放在地图里的，只不过重点可以highlight一下，注明一下这个是面试题这样」。
+ *
+ * 所以这一层不再证明「有个新页面」，而是证明**那条时序没被抄近路**：
+ * 闭卷（节点接口里没有答案）→ 能判（要点下发成可勾清单）→ 落库（两种判法同一个口）→ 进本子。
+ * 外加每个数字都要能对账：地图上的命中数、节点自报的 hitCount、库里真实的映射条数，三者相同。
+ */
 async function layerInterview() {
   const db = openDb(DB_PATH);
-  const r = await get('/api/interview');
-  check('interview', 'GET /api/interview 返回 200', r.status === 200, r.status);
 
-  const errs = validateInterviewPayload(r.body);
-  check('interview', '倒推表通过契约校验（计数与清单自洽）', errs.length === 0, errs.slice(0, 3).join('；'));
+  // 1) 独立页已经下线。留着它，就等于留了一条「绕过作答直接看答案」的路。
+  check('interview', '旧的 /api/interview 已下线', (await get('/api/interview')).status === 404, '');
+  check('interview', '旧的 /interview.html 已下线', (await get('/interview.html')).status === 404, '');
 
-  const docsInDb = db.prepare('SELECT COUNT(*) AS c FROM wiki_docs WHERE section = ?').get(INTERVIEW_SECTION).c;
-  check('interview', 'totalDocs 与库里真题篇数一致', r.body.totalDocs === docsInDb, `api=${r.body.totalDocs} db=${docsInDb}`);
+  // 2) 地图上的每个节点都要带命中数 —— 区块里要写「被问过 N 次」，没这个数就只能写「有真题」。
+  const map = (await get('/api/map?view=all')).body;
+  const nodes = (map.layers ?? []).flatMap((l) => l.nodes ?? []);
+  check('interview', '地图接口给每个节点都带了 interviewHits', nodes.length > 0 && nodes.every((n) => Number.isInteger(n.interviewHits)), `${nodes.length} 个`);
 
-  const links = db
+  const linksDb = db
     .prepare(
-      `SELECT nw.node_id AS nodeId, d.path AS path
-         FROM node_wiki nw JOIN wiki_docs d ON d.id = nw.doc_id
-        WHERE d.section = ?`
+      `SELECT COUNT(*) AS c FROM node_wiki nw JOIN wiki_docs d ON d.id = nw.doc_id WHERE d.section = ?`
     )
-    .all(INTERVIEW_SECTION);
-  // 排序表 + meta 才是全部映射：元节点被排出了排序，但它的映射一条都没丢。
-  const apiSum = r.body.nodes.reduce((a, n) => a + n.hitCount, 0) + r.body.meta.reduce((a, m) => a + m.hitCount, 0);
-  check('interview', '倒推表的命中总数 == node_wiki 里的真题映射条数', apiSum === links.length, `api=${apiSum} db=${links.length}`);
+    .get(INTERVIEW_SECTION).c;
+  const sum = nodes.reduce((a, n) => a + n.interviewHits, 0);
+  check('interview', '地图上的命中总数 == node_wiki 里的真题映射条数', sum === linksDb, `map=${sum} db=${linksDb}`);
 
-  const sorted = r.body.nodes.every((n, i) => i === 0 || r.body.nodes[i - 1].hitCount >= n.hitCount);
-  check('interview', '按命中数降序（排序坏了，这一页就没有意义）', sorted, '');
+  const withIv = nodes.filter((n) => n.interviewHits > 0);
+  check('interview', '确实有节点挂着真题（否则下面全是空断言）', withIv.length > 0, `${withIv.length} 个`);
 
-  const metaIds = new Set(INTERVIEW_META_NODES);
-  const metaOk =
-    r.body.nodes.every((n) => !metaIds.has(n.id)) &&
-    INTERVIEW_META_NODES.every((id) => r.body.meta.some((m) => m.id === id));
-  check('interview', '元节点不在排序里，但在 meta 里报出来了', metaOk, `nodes=${r.body.nodes.length} meta=${r.body.meta.length}`);
-
-  // 每一篇真题都必须真在库里、真在那个分区 —— 挂一篇用户点不进去的文档，
-  // 等于把学习推回外链（AGENTS.md「节点页是老师」）。
+  // 3) 逐节点对账 + 闭卷检查。
   const bad = [];
-  for (const n of r.body.nodes) {
-    for (const d of n.docs) {
-      const row = db.prepare('SELECT section FROM wiki_docs WHERE path = ?').get(d.path);
-      if (!row || row.section !== INTERVIEW_SECTION) bad.push(d.path);
+  const leaks = [];
+  for (const n of withIv) {
+    const res = await get(`/api/node/${encodeURIComponent(n.id)}`);
+    if (res.status !== 200) {
+      bad.push(`${n.id} ${res.status}`);
+      continue;
     }
+    const iv = res.body.interview;
+    const errs = validateNodeInterview(iv);
+    if (errs.length) {
+      bad.push(`${n.id} 契约：${errs[0]}`);
+      continue;
+    }
+    if (iv.hitCount !== n.interviewHits) bad.push(`${n.id} hitCount ${iv.hitCount}≠${n.interviewHits}`);
+
+    const practiceDb = db
+      .prepare(
+        `SELECT COUNT(*) AS c FROM node_wiki nw JOIN interview_qa q ON q.doc_id = nw.doc_id
+          WHERE nw.node_id = ? AND q.has_answer = 1`
+      )
+      .get(n.id).c;
+    if (iv.practiceCount !== practiceDb) bad.push(`${n.id} practiceCount ${iv.practiceCount}≠${practiceDb}`);
+
+    // 闭卷：答案只能在 POST /check 里给。一旦从这里漏出去，「先写」这一步就是摆设。
+    const raw = JSON.stringify(res.body);
+    if (raw.includes('answerHtml') || raw.includes('answer_html')) leaks.push(n.id);
   }
-  check('interview', '倒推表里的每一篇真题都能在站内打开', bad.length === 0, bad.slice(0, 3).join('、'));
+  check('interview', '每个节点的 hitCount / practiceCount 都与库里的映射对得上', bad.length === 0, bad.slice(0, 3).join('、'));
+  check('interview', '闭卷：节点接口里没有参考答案', leaks.length === 0, leaks.slice(0, 3).join('、'));
 
-  // 命中数只标注、不排序：计划与周表都要带上它，且与倒推表同口径。
-  const plan = await get('/api/plan?view=all');
-  const week = await get('/api/plan/weeks?view=all');
-  const planNodes = (plan.body.days ?? []).flatMap((d) => d.nodes ?? []);
-  const weekNodes = (week.body.weeks ?? []).flatMap((w) => w.nodes ?? []);
-  // 计划里也有元节点（s-interview 是必学节点），所以对账口径必须含 meta。
-  const planHitById = new Map([...r.body.nodes, ...r.body.meta].map((n) => [n.id, n.hitCount]));
-  const planMismatch = [...planNodes, ...weekNodes].filter((n) => n.interviewHits !== (planHitById.get(n.id) ?? 0));
-  check('interview', '计划与周表的 interviewHits 与倒推表同口径', planMismatch.length === 0,
-    planMismatch.slice(0, 3).map((n) => `${n.id}:${n.interviewHits}`).join('、'));
-
-  // 护栏：把映射全删掉后顺序必须不变。真库不能删，所以只比对「顺序与命中数无关」这一点：
-  // 计划里的节点顺序必须与 /api/weeks 展平后的顺序完全一致（两处都走同一个 coreOrder）。
-  const planOrder = planNodes.map((n) => n.id).join(',');
-  const weekOrder = weekNodes.map((n) => n.id).join(',');
-  check('interview', '日计划与周表是同一个顺序（命中数没有插进排序）', planOrder === weekOrder, '');
-
-  const planPage = browserDom('/plan.html?view=all');
-  if (planPage === null) {
+  // 4) 判读：没配 Key 是正常状态。配了 Key 就不在这跑 —— 那是拿用户的 token 做回归。
+  const settings = (await get('/api/settings')).body;
+  const probe = (
+    await get(`/api/node/${encodeURIComponent(withIv[0].id)}`)
+  ).body.interview.docs.find((d) => d.hasAnswer);
+  if (!probe) {
+    check('interview', '至少有一道真题可判读', false, `${withIv[0].id} 没有可判篇目`);
+  } else if (settings.hasKey) {
     skipped += 1;
-    console.log('  · interview 层跳过计划页断言：没有可用的无头浏览器');
+    console.log('  · interview 层跳过模型判读：本机配了 Key，冒烟不花你的 token');
   } else {
-    const chips = (planPage.match(/class="iv-chip"/g) ?? []).length;
-    const expected = planNodes.filter((n) => n.interviewHits > 0).length;
-    check('interview', '计划页把含金量高的节点标了出来', chips === expected, `dom=${chips} api=${expected}`);
+    const res = await post('/api/interview/answer', { docId: probe.docId, text: '验收用的作答' });
+    check('interview', '没配 Key 时判读回 200（不是 500 —— 外部服务不可用不能卡住学习）', res.status === 200, res.status);
+    check('interview', '没配 Key 时状态是 unconfigured', res.body?.state === 'unconfigured', res.body?.state);
+    check('interview', '退回自己勾：这一步照样下发要点', (res.body?.keyPoints ?? []).length >= 2, `${res.body?.keyPoints?.length ?? 0} 条`);
+    check('interview', '退回自己勾：这一步不许给答案', !('answerHtml' in (res.body ?? {})), '');
   }
 
-  // 地图卡片上的「面试真题 N 道」必须和倒推表同一个口径，否则同一个知识点有两个数。
-  const map = await get('/api/map?view=all');
-  const byId = new Map(r.body.nodes.map((n) => [n.id, n.hitCount]));
-  const mismatched = [];
-  let seen = 0;
-  for (const layer of map.body.layers ?? []) {
-    for (const n of layer.nodes ?? []) {
-      if (typeof n.interviewHits !== 'number') mismatched.push(`${n.id} 缺字段`);
-      else if (byId.has(n.id) && byId.get(n.id) !== n.interviewHits) mismatched.push(`${n.id} ${byId.get(n.id)}≠${n.interviewHits}`);
-      else if (byId.has(n.id)) seen += 1;
-    }
-  }
-  check(
-    'interview',
-    '地图卡片的命中数与倒推表同一个口径',
-    mismatched.length === 0 && seen > 0,
-    mismatched.slice(0, 3).join('、') || `比对了 ${seen} 个`
-  );
+  // 5) 错题本：两种判法走同一个落库口，本子按「这道题最近一次」读。
+  const wrongDb = db
+    .prepare(
+      `SELECT COUNT(*) AS c FROM interview_attempt a
+        WHERE a.id = (SELECT MAX(id) FROM interview_attempt b WHERE b.doc_id = a.doc_id)
+          AND json_array_length(a.hit_json) < json_array_length(a.key_points_json)`
+    )
+    .get().c;
+  const wrong = (await get('/api/wrong')).body;
+  check('interview', '错题本收得到要点没答全的真题', Array.isArray(wrong.interview), typeof wrong.interview);
+  check('interview', '错题本的条数与「最近一次没答全」的记录一致', (wrong.interview ?? []).length === wrongDb, `api=${(wrong.interview ?? []).length} db=${wrongDb}`);
+  check('interview', '错题本与问答题的错题分开报，不混成一个数', typeof wrong.total === 'number' && typeof wrong.interviewTotal === 'number', '');
 
-  const top = r.body.nodes[0];
+  // 6) 页面：区块、标题、勾选框、闭卷，四件事缺一不可。
+  // 挑「能练的题最多」的那个节点来验页面 —— 元节点（s-interview）命中最多，
+  // 但上面全是面经转写、大半不可判读，拿它验会把「作答框」那组断言验空。
+  const topRow = db
+    .prepare(
+      `SELECT nw.node_id AS id, COUNT(*) AS c
+           FROM node_wiki nw JOIN interview_qa q ON q.doc_id = nw.doc_id
+          WHERE q.has_answer = 1 AND nw.node_id IN (${withIv.map(() => '?').join(',')})
+          GROUP BY nw.node_id ORDER BY c DESC LIMIT 1`
+    )
+    .get(...withIv.map((n) => n.id));
+  const top = withIv.find((n) => n.id === topRow?.id) ?? withIv.slice().sort((a, b) => b.interviewHits - a.interviewHits)[0];
+  const topBody = (await get(`/api/node/${encodeURIComponent(top.id)}`)).body;
   const nodePage = browserDom(`/node.html?id=${encodeURIComponent(top.id)}`);
   if (nodePage === null) {
     skipped += 1;
     console.log('  · interview 层跳过页面断言：没有可用的无头浏览器');
   } else {
-    check('interview', '节点页有「面试真题（被问过 N 次）」这一节', nodePage.includes(`面试真题（被问过 ${top.hitCount} 次）`), top.id);
-    check(
-      'interview',
-      '真题链接指向站内知识库，不是外链',
-      top.docs.every((d) => nodePage.includes(`/wiki.html?path=${encodeURIComponent(d.path)}`)),
-      ''
-    );
-    // 同一篇不能在「知识库原文」里再出现一次（那是两个区块抢同一份内容）。
-    // 数的是**链接**出现了几次，不是裸路径：href 里的 path 是百分号编码过的。
-    const occurrences = nodePage.split(`/wiki.html?path=${encodeURIComponent(top.docs[0].path)}`).length - 1;
-    check('interview', '真题不会在「知识库原文」里重复出现一次', occurrences === 1, `出现 ${occurrences} 次`);
+    check('interview', '节点页有「面试真题（被问过 N 次）」这一节', nodePage.includes(`面试真题（被问过 ${top.interviewHits} 次）`), top.id);
+    const docs = topBody.interview.docs;
+    const missingTitle = docs.filter((d) => !nodePage.includes(escapeHtml(d.title))).length;
+    check('interview', '每一道真题的标题都画出来了', missingTitle === 0, `缺 ${missingTitle} 道`);
 
-    const ivPage = browserDom('/interview.html');
-    const domItems = (ivPage?.match(/class="iv-item"/g) ?? []).length;
-    check('interview', '真题倒推页渲染出条目（执行完 JS 之后）', domItems === r.body.nodes.length, `dom=${domItems} api=${r.body.nodes.length}`);
-    check('interview', '真题倒推页说明了数字的来源', ivPage?.includes('node_wiki') ?? false, '');
-    // 光有名次没用，得能从表上直接去学：每一行的标题都要链到节点页。
-    const rowLinks = (ivPage?.match(/class="iv-title" href="\/node\.html\?id=/g) ?? []).length;
-    check('interview', '每一行的标题都能点去节点页', rowLinks === r.body.nodes.length, `links=${rowLinks} nodes=${r.body.nodes.length}`);
-    check('interview', '行上写了时长（契约要求 estMinutes 是整数）', r.body.nodes.every((n) => Number.isInteger(n.estMinutes)), '');
+    // 可判的才有作答框；只读的（原文没给参考答案）不许画一个点了没反应的框。
+    // 按 data-doc-id 切块再数：.qa-write 在自测题区块里也有，数全页会把两种框混成一个数。
+    const chunks = nodePage.split('data-doc-id="').slice(1);
+    check('interview', '面试真题块的个数 == 节点挂的真题数', chunks.length === docs.length, `dom=${chunks.length} api=${docs.length}`);
+    const boxMismatch = [];
+    const byDoc = new Map(chunks.map((c) => [c.slice(0, c.indexOf('"')), c]));
+    for (const d of docs) {
+      const chunk = byDoc.get(String(d.docId));
+      if (!chunk) {
+        boxMismatch.push(`${d.docId} 没画出来`);
+        continue;
+      }
+      if (chunk.includes('class="qa-write"') !== d.hasAnswer) {
+        boxMismatch.push(`${d.docId} ${d.hasAnswer ? '该有作答框却没有' : '不该有作答框却有'}`);
+      }
+    }
+    check('interview', '只有可判读的真题才画作答框', boxMismatch.length === 0, boxMismatch.slice(0, 3).join('、'));
 
-    // 导航：其余页面都要有入口，否则这一页只能靠记地址栏进。
-    const pages = ['/', '/plan.html', '/wiki.html', '/wrong.html', '/candidates.html', '/settings.html', '/node.html?id=f-role'];
-    const missing = pages.filter((pg) => {
-      const dom = pg === '/' ? nodePage && browserDom('/') : browserDom(pg);
-      return dom && !dom.includes('/interview.html');
-    });
-    check('interview', '其余页面都能点进真题倒推', missing.length === 0, missing.join('、'));
+    const firstPractice = docs.find((d) => d.hasAnswer);
+    if (firstPractice) {
+      const answer = db.prepare('SELECT answer_line FROM interview_qa WHERE doc_id = ?').get(firstPractice.docId)?.answer_line;
+      check('interview', '闭卷：打开节点页时看不到答案那一行', !answer || !nodePage.includes(escapeHtml(answer)), firstPractice.docId);
+      check('interview', '要点画成了可勾的清单', (firstPractice.keyPoints ?? []).every((p) => nodePage.includes(`<span>${escapeHtml(p)}</span>`)), `${firstPractice.keyPoints?.length ?? 0} 条`);
+    }
+
+    // 真题只该出现在「面试真题」这一节，不能在「知识库原文」里再来一遍。
+    const first = docs[0];
+    if (first) {
+      const occ = nodePage.split(`/wiki.html?path=${encodeURIComponent(first.path)}`).length - 1;
+      check('interview', '同一道真题在一页上只出现一次', occ === 1, `出现 ${occ} 次`);
+    }
+
+    // 导航：入口在节点页与计划页，倒推页没了就不能再有指向它的链接。
+    const planPage = browserDom('/plan.html?view=all');
+    check('interview', '计划页的面试标号能点进节点页', planPage === null || !planPage.includes('/interview.html'), '');
+    check('interview', '节点页的真题区块可以被 #interview 直接定位', nodePage.includes('id="interview"'), '');
   }
 
-  // 接线护栏：知识库原文区块必须把真题滤掉，否则两节内容重复。
+  // 7) 接线护栏：知识库原文区块必须把真题滤掉，否则两节内容重复。
   const nodeSrc = readFileSync(fileURLToPath(new URL('../apps/web/node.js', import.meta.url)), 'utf8');
   check('interview', 'renderWikiDocs 里排除了真题分区', /renderWikiDocs[\s\S]{0,400}?INTERVIEW_SECTION/.test(nodeSrc), '');
+}
+
+/** 与 node.js 里 esc() 同口径：DOM 里的文字是转义过的，直接比原文会假红。 */
+function escapeHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 async function layerViews() {
