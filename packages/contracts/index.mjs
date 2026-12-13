@@ -189,6 +189,8 @@ export function validateInterviewPayload(payload) {
   for (const [i, n] of (p.nodes ?? []).entries()) {
     if (typeof n?.id !== 'string') errs.push(`nodes[${i}].id 必须是字符串`);
     if (!Number.isInteger(n?.hitCount)) errs.push(`nodes[${i}].hitCount 必须是整数`);
+    // 缺时长页面会渲染出「undefined 分钟」——这种字不该出现在给读者看的表上。
+    if (!Number.isInteger(n?.estMinutes)) errs.push(`nodes[${i}].estMinutes 必须是整数`);
     if (!Array.isArray(n?.docs)) errs.push(`nodes[${i}].docs 必须是数组`);
     // 计数与清单必须自洽：数字是给排序用的，清单是给人看的，两者对不上就是有一半在说谎。
     else if (n.docs.length !== n.hitCount) errs.push(`nodes[${i}] 的 hitCount(${n.hitCount}) 与 docs 长度(${n.docs.length}) 不符`);

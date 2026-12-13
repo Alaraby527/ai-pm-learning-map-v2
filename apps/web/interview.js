@@ -26,7 +26,13 @@ function renderNote() {
     ? ` ${meta.map((m) => `「${m.title}」的 ${m.hitCount} 篇是「怎么面试」，不参与排序——它考的不是知识点。`).join('')}`
     : '';
   note.className = 'note';
-  note.innerHTML = `共 <b>${totalDocs}</b> 道面试真题，挂到 <b>${shown}</b> 个知识点上，其中 ${learned} 个已学完。${metaNote}`;
+  // 一道真题常同时挂 2 个知识点（同一场面试连着问的那几个），所以命中总数会比篇数多。
+  // 不写这句，读者会拿「N 道」去加，加出 155 就对不上 94，然后开始怀疑数字是编的。
+  const sum = nodes.reduce((a, n) => a + n.hitCount, 0) + (meta ?? []).reduce((a, m) => a + m.hitCount, 0);
+  note.innerHTML =
+    `共 <b>${totalDocs}</b> 道面试真题，挂到 <b>${shown}</b> 个知识点上，其中 ${learned} 个已学完。` +
+    `一道真题常同时挂 2 个知识点，所以下面的「N 道」加起来是 <b>${sum}</b> 次，不是 ${totalDocs} 道。` +
+    metaNote;
 }
 
 function render() {
@@ -47,14 +53,15 @@ function render() {
       const rank = all.indexOf(n) + 1;
       return `
       <section class="iv-item">
-        <button class="iv-head" type="button" data-toggle="${esc(n.id)}" aria-expanded="${open}">
+        <div class="iv-head">
           <span class="iv-rank">${rank}</span>
-          <span>
-            <span class="iv-title">${esc(n.title)}</span>
-            <span class="iv-meta">第 ${n.layerOrdinal} 层 · ${STATUS_LABEL[n.status] ?? n.status}${open ? '' : ' · 点开看原题'}</span>
+          <span class="iv-main">
+            <a class="iv-title" href="/node.html?id=${encodeURIComponent(n.id)}">${esc(n.title)}</a>
+            <span class="iv-meta">第 ${n.layerOrdinal} 层 · ${STATUS_LABEL[n.status] ?? n.status} · ${n.estMinutes} 分钟</span>
           </span>
           <span class="iv-count">${n.hitCount} 道</span>
-        </button>
+          <button class="iv-toggle" type="button" data-toggle="${esc(n.id)}" aria-expanded="${open}">${open ? '收起' : '看原题'}</button>
+        </div>
         ${
           open
             ? `<div class="iv-docs">${n.docs

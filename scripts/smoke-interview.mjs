@@ -106,22 +106,31 @@ try {
   if (!rendered) throw new Error('等了 12 秒，条目没渲染出来');
 
   // ② 展开：点第一行，原题条数必须等于那一行写的「N 道」。
+  // 标题是链接、展开是按钮 —— 链接不能套在 button 里，所以这两件事必须是两个元素。
   const opened = await evaluate(
     cdp,
     `(() => {
        const first = document.querySelector('.iv-item');
-       const btn = first.querySelector('.iv-head');
+       const titleEl = first.querySelector('.iv-title');
+       const btn = first.querySelector('.iv-toggle');
        btn.click();
        const after = document.querySelector('.iv-item');
        return {
-         expanded: after.querySelector('.iv-head').getAttribute('aria-expanded'),
+         expanded: after.querySelector('.iv-toggle').getAttribute('aria-expanded'),
          countText: after.querySelector('.iv-count').textContent.trim(),
          docs: after.querySelectorAll('.iv-doc').length,
          firstHref: after.querySelector('.iv-doc a')?.getAttribute('href') ?? null,
-         title: after.querySelector('.iv-title').textContent.trim(),
+         title: titleEl.textContent.trim(),
+         titleTag: titleEl.tagName,
+         titleHref: titleEl.getAttribute('href'),
+         nested: Boolean(first.querySelector('button a, a button')),
+         meta: after.querySelector('.iv-meta').textContent.trim(),
        };
      })()`
   );
+  check('② 标题能点去学（是链接，不是死文字）', opened.titleTag === 'A' && String(opened.titleHref).startsWith('/node.html?id='), opened.titleHref);
+  check('② 链接没有套在按钮里（嵌套交互元素是无效 HTML）', opened.nested === false, '');
+  check('② 行上写了时长，不是「undefined 分钟」', /\d+ 分钟/.test(opened.meta), opened.meta);
   check('② 点一下真的展开', opened.expanded === 'true' && opened.docs > 0, { title: opened.title, docs: opened.docs });
   check('② 展开出的原题条数 == 那一行写的「N 道」',
     opened.docs === Number(opened.countText.replace(/[^\d]/g, '')),
@@ -132,13 +141,18 @@ try {
   const closed = await evaluate(
     cdp,
     `(() => {
-       const btn = document.querySelector('.iv-item .iv-head');
+       const btn = document.querySelector('.iv-item .iv-toggle');
        btn.click();
        const after = document.querySelector('.iv-item');
-       return { expanded: after.querySelector('.iv-head').getAttribute('aria-expanded'), docs: after.querySelectorAll('.iv-doc').length };
+       return {
+         expanded: after.querySelector('.iv-toggle').getAttribute('aria-expanded'),
+         docs: after.querySelectorAll('.iv-doc').length,
+         label: after.querySelector('.iv-toggle').textContent.trim(),
+       };
      })()`
   );
   check('③ 再点一下收起', closed.expanded === 'false' && closed.docs === 0, closed);
+  check('③ 按钮文字跟着变（看原题 / 收起）', closed.label === '看原题', closed.label);
 
   // ④ 筛选：切到「只看还没学的」，条数与接口对得上，且**名次不跳**。
   const filtered = await evaluate(
@@ -150,7 +164,7 @@ try {
          count: items.length,
          pressed: document.querySelector('[data-filter="unlearned"]').getAttribute('aria-pressed'),
          ranks: items.slice(0, 3).map(el => Number(el.querySelector('.iv-rank').textContent.trim())),
-         firstTitle: items[0]?.querySelector('.iv-title').textContent.trim() ?? null,
+         firstTitle: items[0]?.querySelector('.iv-title')?.textContent.trim() ?? null,
        };
      })()`
   );
@@ -175,6 +189,8 @@ try {
   // ⑥ 提示条不是错误态（数据自相矛盾时这里会是 .note.warn）。
   const note = await evaluate(cdp, `(() => ({ cls: document.querySelector('#iv-note').className, text: document.querySelector('#iv-note').textContent.trim() }))()`);
   check('⑥ 提示条正常（不是 warn）', !String(note.cls).includes('warn'), note.text.slice(0, 60));
+  const sum = api.nodes.reduce((a, n) => a + n.hitCount, 0) + (api.meta ?? []).reduce((a, m) => a + m.hitCount, 0);
+  check('⑥ 提示条把「N 道加起来」的总数说清了', note.text.includes(String(sum)), { 应含: sum, 实为: note.text.match(/加起来是 (\d+)/)?.[1] });
 } finally {
   try {
     cdp?.close();

@@ -789,6 +789,33 @@ async function layerInterview() {
   }
   check('interview', '倒推表里的每一篇真题都能在站内打开', bad.length === 0, bad.slice(0, 3).join('、'));
 
+  // 命中数只标注、不排序：计划与周表都要带上它，且与倒推表同口径。
+  const plan = await get('/api/plan?view=all');
+  const week = await get('/api/plan/weeks?view=all');
+  const planNodes = (plan.body.days ?? []).flatMap((d) => d.nodes ?? []);
+  const weekNodes = (week.body.weeks ?? []).flatMap((w) => w.nodes ?? []);
+  // 计划里也有元节点（s-interview 是必学节点），所以对账口径必须含 meta。
+  const planHitById = new Map([...r.body.nodes, ...r.body.meta].map((n) => [n.id, n.hitCount]));
+  const planMismatch = [...planNodes, ...weekNodes].filter((n) => n.interviewHits !== (planHitById.get(n.id) ?? 0));
+  check('interview', '计划与周表的 interviewHits 与倒推表同口径', planMismatch.length === 0,
+    planMismatch.slice(0, 3).map((n) => `${n.id}:${n.interviewHits}`).join('、'));
+
+  // 护栏：把映射全删掉后顺序必须不变。真库不能删，所以只比对「顺序与命中数无关」这一点：
+  // 计划里的节点顺序必须与 /api/weeks 展平后的顺序完全一致（两处都走同一个 coreOrder）。
+  const planOrder = planNodes.map((n) => n.id).join(',');
+  const weekOrder = weekNodes.map((n) => n.id).join(',');
+  check('interview', '日计划与周表是同一个顺序（命中数没有插进排序）', planOrder === weekOrder, '');
+
+  const planPage = browserDom('/plan.html?view=all');
+  if (planPage === null) {
+    skipped += 1;
+    console.log('  · interview 层跳过计划页断言：没有可用的无头浏览器');
+  } else {
+    const chips = (planPage.match(/class="iv-chip"/g) ?? []).length;
+    const expected = planNodes.filter((n) => n.interviewHits > 0).length;
+    check('interview', '计划页把含金量高的节点标了出来', chips === expected, `dom=${chips} api=${expected}`);
+  }
+
   // 地图卡片上的「面试真题 N 道」必须和倒推表同一个口径，否则同一个知识点有两个数。
   const map = await get('/api/map?view=all');
   const byId = new Map(r.body.nodes.map((n) => [n.id, n.hitCount]));
@@ -830,6 +857,10 @@ async function layerInterview() {
     const domItems = (ivPage?.match(/class="iv-item"/g) ?? []).length;
     check('interview', '真题倒推页渲染出条目（执行完 JS 之后）', domItems === r.body.nodes.length, `dom=${domItems} api=${r.body.nodes.length}`);
     check('interview', '真题倒推页说明了数字的来源', ivPage?.includes('node_wiki') ?? false, '');
+    // 光有名次没用，得能从表上直接去学：每一行的标题都要链到节点页。
+    const rowLinks = (ivPage?.match(/class="iv-title" href="\/node\.html\?id=/g) ?? []).length;
+    check('interview', '每一行的标题都能点去节点页', rowLinks === r.body.nodes.length, `links=${rowLinks} nodes=${r.body.nodes.length}`);
+    check('interview', '行上写了时长（契约要求 estMinutes 是整数）', r.body.nodes.every((n) => Number.isInteger(n.estMinutes)), '');
 
     // 导航：其余页面都要有入口，否则这一页只能靠记地址栏进。
     const pages = ['/', '/plan.html', '/wiki.html', '/wrong.html', '/candidates.html', '/settings.html', '/node.html?id=f-role'];

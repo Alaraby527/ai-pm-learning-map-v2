@@ -461,7 +461,7 @@ export function buildInterviewPriority(db) {
   ensureWiki(db);
   const rows = db
     .prepare(
-      `SELECT n.id, n.title, n.layer_id AS layerId, l.ordinal AS layerOrdinal,
+      `SELECT n.id, n.title, n.est_minutes AS estMinutes, n.layer_id AS layerId, l.ordinal AS layerOrdinal,
               COALESCE(p.status,'todo') AS status
          FROM nodes n
          JOIN layers l ON l.id = n.layer_id
@@ -490,7 +490,16 @@ export function buildInterviewPriority(db) {
     .filter((r) => !isMeta.has(r.id))
     .map((r) => {
       const docs = docsByNode.get(r.id) ?? [];
-      return { id: r.id, title: r.title, layerId: r.layerId, layerOrdinal: r.layerOrdinal, status: r.status, hitCount: docs.length, docs };
+      return {
+        id: r.id,
+        title: r.title,
+        estMinutes: r.estMinutes,
+        layerId: r.layerId,
+        layerOrdinal: r.layerOrdinal,
+        status: r.status,
+        hitCount: docs.length,
+        docs,
+      };
     })
     .sort((a, b) => b.hitCount - a.hitCount || a.layerOrdinal - b.layerOrdinal || (a.id < b.id ? -1 : 1));
 

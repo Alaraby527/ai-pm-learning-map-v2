@@ -54,6 +54,7 @@ function render(plan) {
               <div class="w">${esc(n.why)}</div>
             </div>
             <span class="m">${n.est_minutes}′</span>
+            ${n.interviewHits > 0 ? `<a class="iv-chip" href="/interview.html" title="这一节点被面试真题问到过 ${n.interviewHits} 次">真题 ${n.interviewHits}</a>` : ''}
           </div>`
           )
           .join('')}

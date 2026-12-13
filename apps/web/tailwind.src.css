@@ -192,9 +192,10 @@
   .iv-item { @apply border-2 border-ink bg-white shadow-hard-sm; }
   .iv-item + .iv-item { @apply mt-3; }
   .iv-head { @apply flex w-full items-start gap-3 p-4 text-left; }
-  .iv-head:hover { @apply bg-paper-2; }
+  .iv-main { @apply min-w-0; }
+  .iv-title { @apply font-extrabold underline decoration-primary decoration-2 underline-offset-2 hover:no-underline; }
+  .iv-toggle { @apply shrink-0 border-2 border-ink bg-white px-2 py-0.5 text-xs font-bold hover:bg-paper-2 aria-[expanded=true]:bg-ink aria-[expanded=true]:text-white; }
   .iv-rank { @apply grid size-7 shrink-0 place-items-center border-2 border-ink bg-ink text-xs font-extrabold text-white tabular-nums; }
-  .iv-title { @apply font-extrabold; }
   .iv-meta { @apply mt-0.5 text-xs text-muted; }
   .iv-count { @apply ml-auto shrink-0 border-2 border-ink bg-primary px-2 py-0.5 text-xs font-extrabold text-white tabular-nums; }
   .iv-docs { @apply border-t-2 border-ink bg-paper-2 px-4 py-3; }
@@ -203,6 +204,8 @@
   .iv-tag { @apply shrink-0 border border-hair bg-white px-1.5 text-[11px] font-bold text-muted; }
   /* 地图卡片上的「面试真题 N 道」——是链接，颜色要跟普通 meta 区分开 */
   .iv-hit { @apply underline decoration-primary decoration-2 underline-offset-2 hover:no-underline; }
+  /* 计划行上的「真题 N」：说明这一天的含金量，点进去是倒推表。顺序不受它影响。 */
+  .iv-chip { @apply shrink-0 border-2 border-ink bg-white px-1.5 text-[11px] font-bold tabular-nums hover:bg-paper-2; }
 
   /* ---------------- 课程（节点页七段） ---------------- */
   .note.warn { @apply border-warn bg-warn-bg text-warn; }

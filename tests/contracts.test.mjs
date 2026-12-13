@@ -189,9 +189,9 @@ test('知识库导航：页面不许再抄一份目录名，id 必须和契约�
 });
 
 test('validateInterviewPayload：计数与清单对不上就是错', () => {
-  const ok = { totalDocs: 3, nodes: [{ id: 'a-rag', hitCount: 1, docs: [{ path: 'x.md', title: 'x' }] }] };
+  const ok = { totalDocs: 3, nodes: [{ id: 'a-rag', estMinutes: 45, hitCount: 1, docs: [{ path: 'x.md', title: 'x' }] }] };
   assert.deepEqual(validateInterviewPayload(ok), []);
-  assert.ok(validateInterviewPayload({ ...ok, nodes: [{ id: 'a-rag', hitCount: 2, docs: [{ path: 'x.md', title: 'x' }] }] }).length > 0);
+  assert.ok(validateInterviewPayload({ ...ok, nodes: [{ id: 'a-rag', estMinutes: 45, hitCount: 2, docs: [{ path: 'x.md', title: 'x' }] }] }).length > 0);
 });
 
 test('validateInterviewPayload：字段缺失一律报出来，而不是静默当 0', () => {

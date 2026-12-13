@@ -511,6 +511,7 @@ function renderWeeks(w) {
         .map(
           (n) => `<a class="flex items-baseline gap-2 border-b border-hair py-1.5 last:border-b-0 hover:bg-paper-2" href="/node.html?id=${encodeURIComponent(n.id)}">
             <span class="font-bold">${esc(n.title)}</span>
+            ${n.interviewHits > 0 ? `<span class="shrink-0 border border-hair bg-white px-1 text-[10px] font-bold text-muted">真题 ${n.interviewHits}</span>` : ''}
             <span class="ml-auto shrink-0 text-[11px] text-muted tabular-nums">${humanMinutes(n.est_minutes)}</span>
           </a>`
         )

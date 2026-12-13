@@ -15,6 +15,7 @@ import { once } from 'node:events';
 import { createApp } from '../apps/api/server.mjs';
 import { buildInterviewPriority, interviewHits, interviewDocsForNode, ensureWikiTables } from '../apps/api/db.mjs';
 import { validateInterviewPayload, INTERVIEW_SECTION, INTERVIEW_META_NODES } from '../packages/contracts/index.mjs';
+import { buildPlan, buildWeeks } from '../apps/api/plan.mjs';
 
 const NOW = '2026-12-13T02:00:00Z';
 
@@ -178,4 +179,38 @@ test('节点接口带上这个节点的真题清单与次数', async (t) => {
   const prd = await (await fetch(`http://127.0.0.1:${port}/api/node/f-prd`)).json();
   assert.equal(prd.interview.hitCount, 0);
   assert.deepEqual(prd.interview.docs, []);
+});
+
+// ---------------------------------------------------------------------------
+// 计划侧：命中数只用来标注，**不参与排序**
+
+test('计划与周表的每个节点都带 interviewHits，且与倒推表同口径', () => {
+  const { db } = boot();
+  const hits = interviewHits(db);
+  const plan = buildPlan(db, { view: 'all' });
+  const weeks = buildWeeks(db, { view: 'all' });
+
+  const planNodes = plan.days.flatMap((d) => d.nodes);
+  const weekNodes = weeks.weeks.flatMap((w) => w.nodes);
+  assert.ok(planNodes.length > 0 && weekNodes.length > 0, '视图里没有节点，用例失去意义');
+
+  for (const n of [...planNodes, ...weekNodes]) {
+    assert.equal(typeof n.interviewHits, 'number', `${n.id} 缺 interviewHits`);
+    assert.equal(n.interviewHits, hits.get(n.id) ?? 0, `${n.id} 与倒推表口径不一致`);
+  }
+
+  // 同一份节点在两处必须给出同一个数 —— 一处漏改，两张表就会各说各话。
+  const inWeeks = new Map(weekNodes.map((n) => [n.id, n.interviewHits]));
+  for (const n of planNodes) assert.equal(inWeeks.get(n.id), n.interviewHits, `${n.id} 日计划与周表不一致`);
+});
+
+test('命中数不改变计划顺序：有没有真题，节点顺序都一样', () => {
+  const { db } = boot();
+  const before = buildPlan(db, { view: 'all' }).days.flatMap((d) => d.nodes.map((n) => n.id));
+
+  // 把真题映射全删掉，命中数全部变 0。顺序必须一模一样 ——
+  // 这条是「不重排计划」这个决定的护栏：哪天有人把权重插进 topoSort 的 rank，这里会红。
+  db.prepare('DELETE FROM node_wiki').run();
+  const after = buildPlan(db, { view: 'all' }).days.flatMap((d) => d.nodes.map((n) => n.id));
+  assert.deepEqual(after, before, '命中数变化影响了学习顺序');
 });
