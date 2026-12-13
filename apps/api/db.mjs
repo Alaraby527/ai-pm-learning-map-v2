@@ -9,7 +9,7 @@ import { LAYERS } from './seed/layers.mjs';
 import { NODES, DEPS } from './seed/nodes.mjs';
 import { RESOURCES, NODE_RESOURCES, VERIFIED_AT } from './seed/resources.mjs';
 import { loadLessons } from './seed/lessons.mjs';
-import { isStale, viewRange, VIEW_DEFAULT, wikiSectionLabel, wikiDirLabel, JUDGE_DEFAULTS } from '../../packages/contracts/index.mjs';
+import { isStale, viewRange, VIEW_DEFAULT, wikiSectionLabel, wikiDirLabel, JUDGE_DEFAULTS, INTERVIEW_SECTION, INTERVIEW_META_NODES } from '../../packages/contracts/index.mjs';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS layers (
@@ -415,6 +415,94 @@ export function initDb(file, opts = {}) {
 // ── 读 ───────────────────────────────────────────────────────────
 
 /** 一次取出地图全部数据。进度用 LEFT JOIN，缺省为 todo。视图之间互不相交，见 packages/contracts 的 VIEW_LAYER_RANGE。 */
+/**
+ * 每个节点被多少道面试真题点到。**派生量，不落列。**
+ *
+ * 依据是 node_wiki 里人工挂的那 155 条映射（真题 → 节点），不是靠关键词去猜。
+ * 猜出来的权重最难查：数字变了，没人能说清是哪篇真题、哪句话把它加上去的。
+ *
+ * 反过来，这个数也不是「重要性」本身 —— 它是「被问到过几次」。
+ * 一道真题常挂 1–2 个节点（同一场面试里连着问的那几个知识点），所以它同时也是
+ * 一张「哪几个知识点会被一起问」的图。
+ */
+export function interviewHits(db) {
+  ensureWiki(db);
+  const rows = db
+    .prepare(
+      `SELECT nw.node_id AS nodeId, COUNT(*) AS hits
+           FROM node_wiki nw JOIN wiki_docs d ON d.id = nw.doc_id
+          WHERE d.section = ?
+          GROUP BY nw.node_id`
+    )
+    .all(INTERVIEW_SECTION);
+  return new Map(rows.map((r) => [r.nodeId, r.hits]));
+}
+
+/** 某个节点被哪几道真题点到（题目标题本身就是知识点，点开是原文）。 */
+export function interviewDocsForNode(db, nodeId) {
+  ensureWiki(db);
+  return db
+    .prepare(
+      `SELECT d.path, d.title, d.chars, nw.note
+           FROM node_wiki nw JOIN wiki_docs d ON d.id = nw.doc_id
+          WHERE nw.node_id = ? AND d.section = ?
+          ORDER BY d.title`
+    )
+    .all(nodeId, INTERVIEW_SECTION);
+}
+
+/**
+ * 真题倒推的整张表：每个节点 × 被问到几道 × 分别是哪几道 × 学没学。
+ *
+ * 排序只看 hitCount（多的在前），同数按层与 id —— 顺序必须确定，
+ * 否则同一份数据两次打开给出两种「重点」，那就没人信了。
+ */
+export function buildInterviewPriority(db) {
+  ensureWiki(db);
+  const rows = db
+    .prepare(
+      `SELECT n.id, n.title, n.layer_id AS layerId, l.ordinal AS layerOrdinal,
+              COALESCE(p.status,'todo') AS status
+         FROM nodes n
+         JOIN layers l ON l.id = n.layer_id
+         LEFT JOIN progress p ON p.node_id = n.id
+         JOIN node_wiki nw ON nw.node_id = n.id
+         JOIN wiki_docs d ON d.id = nw.doc_id AND d.section = ?
+        GROUP BY n.id`
+    )
+    .all(INTERVIEW_SECTION);
+
+  const docsByNode = new Map();
+  for (const d of db
+    .prepare(
+      `SELECT nw.node_id AS nodeId, d.path, d.title
+           FROM node_wiki nw JOIN wiki_docs d ON d.id = nw.doc_id
+          WHERE d.section = ?
+          ORDER BY d.title`
+    )
+    .all(INTERVIEW_SECTION)) {
+    if (!docsByNode.has(d.nodeId)) docsByNode.set(d.nodeId, []);
+    docsByNode.get(d.nodeId).push({ path: d.path, title: d.title });
+  }
+
+  const isMeta = new Set(INTERVIEW_META_NODES);
+  const nodes = rows
+    .filter((r) => !isMeta.has(r.id))
+    .map((r) => {
+      const docs = docsByNode.get(r.id) ?? [];
+      return { id: r.id, title: r.title, layerId: r.layerId, layerOrdinal: r.layerOrdinal, status: r.status, hitCount: docs.length, docs };
+    })
+    .sort((a, b) => b.hitCount - a.hitCount || a.layerOrdinal - b.layerOrdinal || (a.id < b.id ? -1 : 1));
+
+  // 元节点单独报，不混进排序 —— 排掉不等于删掉。
+  const meta = rows
+    .filter((r) => isMeta.has(r.id))
+    .map((r) => ({ id: r.id, title: r.title, hitCount: (docsByNode.get(r.id) ?? []).length }));
+
+  const totalDocs = db.prepare('SELECT COUNT(*) AS c FROM wiki_docs WHERE section = ?').get(INTERVIEW_SECTION).c;
+  return { totalDocs, nodes, meta };
+}
+
 export function getMap(db, { view = VIEW_DEFAULT } = {}) {
   const { min, max } = viewRange(view);
 
@@ -435,9 +523,12 @@ export function getMap(db, { view = VIEW_DEFAULT } = {}) {
     .all(min, max);
 
   const byLayer = new Map(layers.map((l) => [l.id, l]));
+  // 面试命中数跟着节点一起下发：卡片上要显示「真题问过几次」，
+  // 让前端为每个节点再打一次接口，48 个节点就是 48 次往返。
+  const hits = interviewHits(db);
   for (const n of nodeRows) {
     const { created_at, updated_at, ...rest } = n;
-    byLayer.get(n.layer_id)?.nodes.push(rest);
+    byLayer.get(n.layer_id)?.nodes.push({ ...rest, interviewHits: hits.get(n.id) ?? 0 });
   }
 
   // 视图没覆盖到的层不返回，否则前端会渲染出「这一档里还有两层」的错觉。
@@ -494,7 +585,12 @@ export function getNode(db, id) {
     )
     .all(id);
   const progress = db.prepare('SELECT status FROM progress WHERE node_id = ?').get(id);
-  return { node: { ...node, status: progress?.status ?? 'todo' }, layer, prereqs, unlocks, resources };
+  // 真题清单跟着节点走：节点页要能直接说「这块被问过 N 次，具体是这几道」。
+  const interview = { hitCount: 0, docs: [] };
+  const docs = interviewDocsForNode(db, id);
+  interview.docs = docs;
+  interview.hitCount = docs.length;
+  return { node: { ...node, status: progress?.status ?? 'todo' }, layer, prereqs, unlocks, resources, interview };
 }
 
 export function getGraph(db) {

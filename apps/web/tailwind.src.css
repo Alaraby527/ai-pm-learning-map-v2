@@ -188,6 +188,22 @@
   .plan-item .w { @apply mt-0.5 text-xs text-muted; }
   .plan-item .m { @apply ml-auto shrink-0 text-xs font-bold text-muted tabular-nums; }
 
+  /* 真题倒推：一行一个知识点，展开是问到过它的原题 */
+  .iv-item { @apply border-2 border-ink bg-white shadow-hard-sm; }
+  .iv-item + .iv-item { @apply mt-3; }
+  .iv-head { @apply flex w-full items-start gap-3 p-4 text-left; }
+  .iv-head:hover { @apply bg-paper-2; }
+  .iv-rank { @apply grid size-7 shrink-0 place-items-center border-2 border-ink bg-ink text-xs font-extrabold text-white tabular-nums; }
+  .iv-title { @apply font-extrabold; }
+  .iv-meta { @apply mt-0.5 text-xs text-muted; }
+  .iv-count { @apply ml-auto shrink-0 border-2 border-ink bg-primary px-2 py-0.5 text-xs font-extrabold text-white tabular-nums; }
+  .iv-docs { @apply border-t-2 border-ink bg-paper-2 px-4 py-3; }
+  .iv-doc { @apply flex items-start gap-2 border-b border-hair py-1.5 text-sm last:border-b-0; }
+  .iv-doc a { @apply font-bold underline decoration-primary decoration-2 underline-offset-2; }
+  .iv-tag { @apply shrink-0 border border-hair bg-white px-1.5 text-[11px] font-bold text-muted; }
+  /* 地图卡片上的「面试真题 N 道」——是链接，颜色要跟普通 meta 区分开 */
+  .iv-hit { @apply underline decoration-primary decoration-2 underline-offset-2 hover:no-underline; }
+
   /* ---------------- 课程（节点页七段） ---------------- */
   .note.warn { @apply border-warn bg-warn-bg text-warn; }
   .block { @apply mt-8; }

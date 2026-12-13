@@ -308,6 +308,7 @@ function nodeCard(n) {
       <div class="node-foot">
         <span class="meta">${n.est_minutes} 分钟</span>
         <span class="meta">${n.resource_count} 个资源</span>
+        ${n.interviewHits > 0 ? `<a class="meta iv-hit" href="/interview.html">面试真题 ${n.interviewHits} 道</a>` : ''}
         <div class="statuses" data-progress="${esc(n.id)}">
           ${STATUSES.map(
             (s) => `<button data-status="${s}" aria-pressed="${s === status}">${STATUS_LABELS[s]}</button>`

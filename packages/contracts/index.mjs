@@ -163,6 +163,39 @@ export const WIKI_SECTION_LABELS = Object.freeze({
   '05-resources': '资源与工具',
 });
 
+/**
+ * 面试真题所在的分区。
+ *
+ * 单独提一个常量，是因为「倒推重点」这个功能按它筛数据；写成字面量散在各处，
+ * 上游哪天改了分区名，就只有一部分代码静默地算成 0（0 看起来像「一道真题都没有」）。
+ */
+export const INTERVIEW_SECTION = '04-interview';
+
+/**
+ * 这些节点本身就是「怎么面试」，不是「被考的知识点」。
+ *
+ * 不排掉的话，倒推表第一名永远是 s-interview（31 道面经都挂在它名下），
+ * 于是「你该先学什么」的答案变成「先学怎么面试」—— 这不是重点，这是元问题。
+ * 排掉但**照样报出来**（meta 字段），不把数据藏起来。
+ */
+export const INTERVIEW_META_NODES = Object.freeze(['s-interview']);
+
+/** 真题倒推：一个节点被几道真题点到、分别是哪几道。 */
+export function validateInterviewPayload(payload) {
+  const errs = [];
+  const p = payload ?? {};
+  if (!Number.isInteger(p.totalDocs)) errs.push('totalDocs 必须是整数');
+  if (!Array.isArray(p.nodes)) errs.push('nodes 必须是数组');
+  for (const [i, n] of (p.nodes ?? []).entries()) {
+    if (typeof n?.id !== 'string') errs.push(`nodes[${i}].id 必须是字符串`);
+    if (!Number.isInteger(n?.hitCount)) errs.push(`nodes[${i}].hitCount 必须是整数`);
+    if (!Array.isArray(n?.docs)) errs.push(`nodes[${i}].docs 必须是数组`);
+    // 计数与清单必须自洽：数字是给排序用的，清单是给人看的，两者对不上就是有一半在说谎。
+    else if (n.docs.length !== n.hitCount) errs.push(`nodes[${i}] 的 hitCount(${n.hitCount}) 与 docs 长度(${n.docs.length}) 不符`);
+  }
+  return errs;
+}
+
 /** 子目录名。空串 = 直接躺在分区根下的散篇（上游本来就这么放的，不是漏了目录）。 */
 export const WIKI_DIR_LABELS = Object.freeze({
   '': '散篇',

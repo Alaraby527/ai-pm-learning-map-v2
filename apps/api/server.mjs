@@ -15,6 +15,7 @@ import {
   getUpstreamCheck,
   recordQuizAttempt, listWrongQuiz, recordQuestionAttempt, listWrongAnswers,
   getSettings, saveSettings, getJudgeConfig, recordJudgeRun, lastJudgeRun,
+  buildInterviewPriority,
 } from './db.mjs';
 import { buildPlan, buildWeeks } from './plan.mjs';
 import { makeClient } from './github.mjs';
@@ -22,7 +23,7 @@ import { runMetadataSync, runDiscovery, needsSync, LOW_SCORE } from './sync.mjs'
 import { checkUpstream, checkIsFresh, pullMissing, linkNodes, freshnessSummary } from './wiki.mjs';
 import { describeCandidate } from './gloss.mjs';
 import { judgeAnswer, pingModel } from './judge.mjs';
-import { isStatus, isView, VIEW_DEFAULT, JUDGE_DEFAULTS } from '../../packages/contracts/index.mjs';
+import { isStatus, isView, VIEW_DEFAULT, JUDGE_DEFAULTS, validateInterviewPayload } from '../../packages/contracts/index.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const WEB_ROOT = join(HERE, '..', 'web');
@@ -171,6 +172,15 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
     }
 
     // 复习队列：今天到期的卡（跨节点混排）。limit 只影响单个节点页旁边的「接下来复习」列表。
+    // 真题倒推：面试里被问得最多的知识点排前面。
+    // 数据只来自 node_wiki 里人工挂的真题映射，不猜关键词 —— 猜出来的权重没法对账。
+    if (pathname === '/api/interview' && req.method === 'GET') {
+      const data = buildInterviewPriority(db);
+      const errs = validateInterviewPayload(data);
+      if (errs.length) return json(res, 500, { error: `真题倒推数据自相矛盾：${errs.join('；')}` });
+      return json(res, 200, data);
+    }
+
     if (pathname === '/api/review' && req.method === 'GET') {
       const limit = Number(searchParams.get('limit') ?? 20);
       return json(res, 200, {
@@ -515,7 +525,7 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'no-store' });
         return res.end(buf);
       }
-      if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html', '/wrong.html', '/settings.html'].includes(url.pathname)) {
+      if (['/node.html', '/plan.html', '/interview.html', '/candidates.html', '/wiki.html', '/wrong.html', '/settings.html'].includes(url.pathname)) {
         return await renderPage(res, url.pathname.slice(1), {
           stats: getStats(db),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,

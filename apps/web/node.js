@@ -8,6 +8,7 @@
  */
 import {
   STATUS_LABELS, STATUSES, QUESTION_LEVEL_LABELS, GRADE_LABELS, REVIEW_STATE_LABELS, QUIZ_KIND_LABELS,
+  INTERVIEW_SECTION,
 } from '/contracts.js';
 
 const esc = (s) =>
@@ -522,7 +523,9 @@ function renderDeepRead(deepRead, urlOf) {
  * 所以这里不写「看原文」，链接指向站内的 /wiki.html。没有挂原文就整节不出现。
  */
 function renderWikiDocs(wiki) {
-  if (!wiki?.length) return '';
+  // 真题单独成节（renderInterview），这里排除掉，否则同一篇会在一页上出现两次。
+  wiki = (wiki ?? []).filter((w) => w.section !== INTERVIEW_SECTION);
+  if (!wiki.length) return '';
   return section('知识库原文（站内可读）', `<ul class="req">${wiki
     .map(
       (w) => `<li><a href="/wiki.html?path=${encodeURIComponent(w.path)}">${esc(w.title)}</a>
@@ -532,6 +535,25 @@ function renderWikiDocs(wiki) {
     )
     .join('')}</ul>
     <p class="table-note">这些是知识库里的中文原文，点进去就在站内读，不用跳走。</p>`);
+}
+
+/**
+ * 面试真题：这一节点在真实面试里被问过几次、具体是哪几道。
+ *
+ * 和「知识库原文」分开写，是因为它回答的问题不一样：原文是「读完你就懂了」，
+ * 真题是「你懂了，但面试官会这么问」。放在这里，学完当场就能自测答不答得上来。
+ * 计数为 0 就整节不出现 —— 写一句「暂无」只是占地方。
+ */
+function renderInterview(iv) {
+  if (!iv?.hitCount) return '';
+  const items = iv.docs
+    .map((d) => `<li><a href="/wiki.html?path=${encodeURIComponent(d.path)}">${esc(d.title)}</a></li>`)
+    .join('');
+  return section(
+    `面试真题（被问过 ${iv.hitCount} 次）`,
+    `<ul class="req">${items}</ul>
+    <p class="table-note">这些是真实面试里问过的原题。学完这一节，试着不看答案把它们答一遍。</p>`
+  );
 }
 
 async function main() {
@@ -545,7 +567,7 @@ async function main() {
     $('#detail').innerHTML = `<p class="muted-row err">${esc(e.error ?? `HTTP ${res.status}`)}</p>`;
     return;
   }
-  const { node, layer, prereqs, unlocks, resources, lesson, recap, review, wiki } = await res.json();
+  const { node, layer, prereqs, unlocks, resources, lesson, recap, review, wiki, interview } = await res.json();
   const urlOf = new Map(resources.map((r) => [r.full_name, r.url]));
 
   // 前置/解锁列表拿到的只有节点 id。直接显示 id（比如 a-agent）对人不友好，
@@ -594,6 +616,7 @@ async function main() {
         section('三句话复述', renderRecap(lesson, recap)),
         section('这次复习', renderReview(review)),
         section('深入阅读', renderDeepRead(lesson.deepRead, urlOf)),
+        renderInterview(interview),
         renderWikiDocs(wiki),
       ].join('')
     : [
@@ -601,6 +624,7 @@ async function main() {
           '这一节点还没写课',
           '<div class="note">我先写了前两层共 20 个节点（PM 基本功 8 个 + AI 认知 12 个）的课，这一节点还没轮到 —— 现在以这个节点的课程为准去学，可以先去地图里挑写了课的节点。</div>'
         ),
+        renderInterview(interview),
         renderWikiDocs(wiki),
       ].join('');
 
