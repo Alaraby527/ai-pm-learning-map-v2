@@ -284,3 +284,30 @@ test('端到端：配好 Key 后判读真的跑通，结果进 judge_runs', asyn
     await once(app.server, 'close');
   }
 });
+
+/**
+ * 没配 Key 那次**不能留痕**。
+ *
+ * 留了就成一条假证据：错题本会写「deepseek-chat 当时说：（只给了勾，没给理由）」，
+ * 而实际上一个字都没发出去。这条踩过 —— 验收脚本跑完，错题本里就多出这么一句。
+ */
+test('端到端：没配 Key 的判读不写 judge_runs', async () => {
+  const { createApp } = await import('../apps/api/server.mjs');
+  const app = createApp({ dbPath: ':memory:', log: () => {} });
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const res = await fetch(`${base}/api/answer/judge`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nodeId: 'f-role', ordinal: 1, text: '我写了一段答案。' }),
+    });
+    const body = await res.json();
+    assert.equal(body.state, 'unconfigured');
+    assert.equal(lastJudgeRun(app.db, 'f-role', 1), null, '没调模型却留了一条判读记录');
+  } finally {
+    app.server.close();
+    await once(app.server, 'close');
+  }
+});

@@ -242,6 +242,9 @@
   .wrong-missed { @apply mt-3 border-l-4 border-danger bg-warn-bg px-3 py-2; }
   .wrong-lead { @apply text-xs font-extrabold text-danger; }
   .wrong-missed ul { @apply mt-1 list-disc pl-5 text-sm leading-7; }
+  /* 模型当时怎么判的：与「我写的」同一层，但更淡 —— 它是旁证，不是结论。 */
+  .wrong-judge { @apply mt-2 border-l-4 border-hair pl-3 text-xs leading-6 text-muted; }
+  .wrong-judge[data-tone="warn"] { @apply border-warn text-warn; }
   .wrong-opt { @apply mt-1.5 flex items-baseline gap-2 border-2 border-hair bg-white px-2.5 py-1.5 text-sm; }
   .wrong-opt.right { @apply border-success bg-success-bg font-bold; }
   .wrong-opt.wrong { @apply border-danger bg-warn-bg; }

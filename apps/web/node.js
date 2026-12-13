@@ -584,7 +584,7 @@ async function main() {
         section(
           '自测题',
           renderQuestions(lesson.questions, lesson.answers),
-          '<p class="sub">这里是<b>闭卷</b>：先写下你自己的答案 → 对着要点逐条打勾 → 才看正确答案。没答到的要点会让这题进错题本。</p>'
+          '<p class="sub">这里是<b>闭卷</b>：先写下你自己的答案 → 让模型（或你自己）对着要点判一遍 → 才看正确答案。没答到的要点会让这题进错题本。</p>'
         ),
         section(
           '客观题',

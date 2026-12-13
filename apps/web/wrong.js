@@ -19,6 +19,22 @@ const key = (i) => KEYS[i] ?? String(i + 1);
 const nodeHref = (id) => `/node.html?id=${encodeURIComponent(id)}`;
 const day = (at) => esc(String(at ?? '').slice(0, 10));
 
+/**
+ * 模型当时说了什么。
+ *
+ * 判错了要能事后查得到 —— 不然「它说我漏了这条」永远只是一句印象，翻不了账。
+ * 没判过（自己勾的）就一个字都不显示，别在错题本里塞一行「（无）」占地方。
+ */
+function judgeLine(j) {
+  if (!j) return '';
+  if (j.error) {
+    return `<p class="wrong-judge" data-tone="warn">模型这次没判成：${esc(j.error)}</p>`;
+  }
+  const note = String(j.note ?? '').trim();
+  const when = j.at ? day(j.at) : '';
+  return `<p class="wrong-judge">${esc(j.model || '模型')} 当时说：${esc(note || '（只给了勾，没给理由）')}${when ? ` · ${when}` : ''}</p>`;
+}
+
 function questionCard(w) {
   const mine = String(w.text ?? '').trim();
   return `<div class="qa">
@@ -28,6 +44,7 @@ function questionCard(w) {
     </div>
     <div class="qa-body">
       <div class="wrong-mine"><b>我上次写的</b>${mine ? esc(mine) : '（空着交的）'}</div>
+      ${judgeLine(w.judge)}
       <div class="wrong-missed">
         <p class="wrong-lead">漏掉的 ${w.missed.length} 条要点</p>
         <ul>${w.missed.map((i) => `<li>${esc(w.keyPoints[i] ?? '')}</li>`).join('')}</ul>

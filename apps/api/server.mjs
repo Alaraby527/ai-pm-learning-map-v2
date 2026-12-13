@@ -262,15 +262,19 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         text: body.text ?? '',
       });
       // 失败也记 —— 失败的原因本身是他要看的；而且事后能分清「模型判错」与「我答错」。
-      recordJudgeRun(db, {
-        nodeId: body.nodeId,
-        ordinal: body.ordinal,
-        covered: result.covered,
-        missed: result.missed,
-        note: result.note,
-        model: result.model,
-        error: result.error,
-      });
+      // **unconfigured 不记**：那次根本没调模型，记下来就是一条「模型说：空」的假证据，
+      // 错题本里会凭空多出一句「deepseek-chat 当时说：（只给了勾，没给理由）」。
+      if (result.state !== 'unconfigured') {
+        recordJudgeRun(db, {
+          nodeId: body.nodeId,
+          ordinal: body.ordinal,
+          covered: result.covered,
+          missed: result.missed,
+          note: result.note,
+          model: result.model,
+          error: result.error,
+        });
+      }
       return json(res, 200, result);
     }
 
