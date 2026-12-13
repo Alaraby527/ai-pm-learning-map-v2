@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createApp } from '../apps/api/server.mjs';
 import { getStats, countRows } from '../apps/api/db.mjs';
-import { validateMapPayload, validatePlanPayload, validateWeeksPayload, VIEWS } from '../packages/contracts/index.mjs';
+import { validateMapPayload, validatePlanPayload, validateWeeksPayload, VIEWS, JUDGE_DEFAULTS } from '../packages/contracts/index.mjs';
 
 /** 起一个内存数据库的服务，端口让系统分配。 */
 async function boot() {
@@ -538,4 +538,54 @@ test('每个节点至少 2 道客观题', async (t) => {
     assert.ok(body.lesson, `${id} 没有课`);
     assert.ok(body.lesson.quiz.length >= 2, `${id} 的客观题少于 2 道`);
   }
+});
+
+/**
+ * 判读接口（用户 2026-12-13 拍板「接一个模型来真判」）。
+ *
+ * 这里只测「没有模型时也不坏」这一半 —— 真调模型的那一半在 tests/judge.test.mjs 里
+ * 用假服务测。两条都必要：接口层要保证 Key 不回流到浏览器、没配 Key 不是 4xx。
+ */
+test('GET /api/settings 只给掩码，明文 Key 一个字都不许出现在响应里', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+
+  const before = await app.get('/api/settings');
+  assert.equal(before.status, 200);
+  assert.equal(before.body.hasKey, false);
+  assert.equal(before.body.baseUrl, JUDGE_DEFAULTS.baseUrl, '默认值只从 contracts 取，页面不许另抄一份');
+
+  const saved = await app.post('/api/settings', { apiKey: 'sk-abcdef1234567890' });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.hasKey, true);
+
+  const after = await app.get('/api/settings');
+  const raw = JSON.stringify(after.body);
+  assert.ok(!raw.includes('sk-abcdef1234567890'), '明文 Key 漏进了 GET /api/settings');
+  assert.equal(after.body.hasKey, true);
+  assert.ok(after.body.keyMask.includes('•'), after.body.keyMask);
+
+  // 只改模型名，Key 必须还在 —— 否则「改个设置就要重填 Key」。
+  await app.post('/api/settings', { model: 'another' });
+  assert.equal((await app.get('/api/settings')).body.hasKey, true);
+});
+
+test('没配 Key 时 /api/answer/judge 返回 200 + unconfigured，不是 4xx', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const r = await app.post('/api/answer/judge', { nodeId: 'f-prd', ordinal: 1, text: '我写了一段答案' });
+  // 没配 Key 是正常状态：页面要能照常学下去，所以不能是错误码。
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state, 'unconfigured');
+  assert.deepEqual(r.body.missed, []);
+});
+
+test('/api/answer/judge 参数不对时说清缺什么', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  assert.equal((await app.post('/api/answer/judge', { ordinal: 1 })).status, 400);
+  assert.equal((await app.post('/api/answer/judge', { nodeId: 'f-prd' })).status, 400);
+  const missing = await app.post('/api/answer/judge', { nodeId: 'f-prd', ordinal: 99, text: '答案' });
+  assert.equal(missing.status, 404);
+  assert.ok(missing.body.error.includes('99'), missing.body.error);
 });

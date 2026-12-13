@@ -136,6 +136,47 @@ try {
   // 所以这里必须断言「页面里没有答案」，而不是原来那句「反正藏不住，藏它只是骗自己」。
   check('① 答案根本不在页面里（不是用 hidden 挡住的）', closed.answerTextInDom === 0, closed.answerTextInDom);
 
+  // ①′ 「让 AI 判我漏了什么」这条路：没配 Key 时必须说清原因并退回自己勾，而不是卡住。
+  // 只在**没配 Key** 时跑 —— 配了 Key 就会真花他的 token，冒烟脚本不该干这事。
+  // 用第 2 道题，免得把第 1 道题的状态搅乱（后面几步全靠它）。
+  const settings = await (await fetch(`${BASE}/api/settings`)).json();
+  if (settings.hasKey) {
+    console.log('  · ①′ 跳过：你配了 Key，冒烟不花你的 token\n');
+  } else {
+    const ai = await evaluate(
+      cdp,
+      `(async () => {
+         const box = document.querySelector('.qa[data-ordinal="2"]');
+         if (!box) return { missing: true };
+         const ta = box.querySelector('.qa-write');
+         ta.value = '我写一段话试试模型能不能判。';
+         ta.dispatchEvent(new Event('input', { bubbles: true }));
+         const label = box.querySelector('.qa-reveal').textContent.trim();
+         box.querySelector('.qa-reveal').click();
+         await new Promise(r => setTimeout(r, 1200));
+         return {
+           label,
+           checkHidden: box.querySelector('.qa-check').hidden,
+           note: box.querySelector('.qa-judge-note').textContent.trim(),
+           noteHidden: box.querySelector('.qa-judge-note').hidden,
+           answerHidden: box.querySelector('.qa-answer').hidden,
+         };
+       })()`
+    );
+    if (ai.missing) {
+      console.log('  · ①′ 跳过：这个节点没有第 2 道题\n');
+    } else {
+      check('①′ 按钮上写的就是「让 AI 判我漏了什么」', ai.label.includes('让 AI 判'), ai.label);
+      check(
+        '①′ 没配 Key 时 AI 判读退回自己勾，且说清为什么',
+        !ai.checkHidden && !ai.noteHidden && ai.note.includes('Key') && ai.answerHidden,
+        ai
+      );
+      // 复位，免得影响后面的步骤（这几步都不碰第 2 道题，但别留一个展开的面板）。
+      await evaluate(cdp, `(() => { const b = document.querySelector('.qa[data-ordinal="2"]'); b && b.querySelector('.qa-redo').click(); return true; })()`);
+    }
+  }
+
   // ② 空着不写就想展开要点，应当被拦住。
   const guard = await evaluate(
     cdp,
@@ -156,7 +197,7 @@ try {
        const ta = box.querySelector('.qa-write');
        ta.value = '能力边界、评测标准、单位成本三条。';
        ta.dispatchEvent(new Event('input', { bubbles: true }));
-       box.querySelector('.qa-reveal').click();
+       box.querySelector('.qa-self').click();
        await new Promise(r => setTimeout(r, 250));
        return {
          checkHidden: box.querySelector('.qa-check').hidden,

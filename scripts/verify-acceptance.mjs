@@ -10,7 +10,7 @@
  * 任何一层不通过就以非 0 退出。
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,6 +100,21 @@ const get = async (path) => {
   }
   const why = lastErr?.cause?.code ?? lastErr?.cause?.message ?? '未知';
   throw new Error(`${path} 连续两次拿不到响应：${lastErr?.message}（底层原因：${why}）`);
+};
+
+/**
+ * POST **不重试**。GET 重试是因为它幂等，重试只会让一次假红变回真绿；
+ * 而 POST 会改数据（作答、拉取上游、判读会花 token），重试等于干两次 ——
+ * 一次超时被重放，就会写两条记录、扣两次钱。
+ */
+const post = async (path, body) => {
+  const res = await fetch(BASE + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  });
+  const ct = res.headers.get('content-type') ?? '';
+  return { status: res.status, body: ct.includes('json') ? await res.json() : await res.text() };
 };
 
 // ── 第 1 层：测试 ──────────────────────────────────────────────
@@ -505,6 +520,7 @@ await layer('views', layerViews);
 await layer('quiz', layerQuiz);
 await layer('answer', layerAnswer);
 await layer('candidates', layerCandidates);
+await layer('judge', layerJudge);
 await layer('wiki', layerWiki);
 await layer('nav', layerWikiNav);
 await layer('fresh', layerFreshness);
@@ -657,6 +673,72 @@ async function layerCandidates() {
  * 而是「页面有没有自己把这件事讲清楚」：按钮上写没写覆盖到第几层、
  * 层头有没有分「本档新增 / 前面档已有」、那句算术算得对不对。
  */
+/**
+ * 判读（用户 2026-12-13 拍板「接一个模型来真判」）。
+ *
+ * 这一层**不花他的 token**：只在没配 Key 时测真实判读路径；配了 Key 就只测
+ * 「设置不泄露 Key」「参数校验」「页面接线」这三件不花钱的事。
+ *
+ * 要守住的两条不变量：
+ *   1. 明文 Key 绝不回流到浏览器 —— 设置页、接口响应、错误消息里都不许有。
+ *   2. 判不了就说判不了，页面必须退回自己勾 —— 不许卡在「正在判…」。
+ */
+async function layerJudge() {
+  const settings = await get('/api/settings');
+  check('judge', 'GET /api/settings 有 baseUrl / model / hasKey', 
+    typeof settings.body.baseUrl === 'string' && typeof settings.body.model === 'string' && typeof settings.body.hasKey === 'boolean',
+    JSON.stringify({ baseUrl: settings.body.baseUrl, model: settings.body.model, hasKey: settings.body.hasKey }));
+
+  // 明文的判据不是「等于某个已知 Key」，而是「响应里有没有一整串像 Key 的东西」。
+  // 用长度 ≥ 20 的 sk- 串做检测：掩码里只会出现前 4 + 后 4，中间是圆点，凑不出这么长的连续串。
+  const raw = JSON.stringify(settings.body);
+  const leaked = raw.match(/sk-[A-Za-z0-9_\-]{16,}/);
+  check('judge', 'GET /api/settings 里没有明文 Key', !leaked, leaked ? leaked[0].slice(0, 6) + '…' : '');
+
+  // 接线护栏：GET 走 getSettings（只给掩码），不是 getJudgeConfig（带明文）。
+  // 这是「谁改了这行谁就该被拦住」的那类断言，所以直接读源码。
+  const src = readFileSync(fileURLToPath(new URL('../apps/api/server.mjs', import.meta.url)), 'utf8');
+  const getBlock = src.slice(src.indexOf("pathname === '/api/settings' && req.method === 'GET'"));
+  check('judge', 'GET /api/settings 用的是只给掩码的 getSettings', getBlock.slice(0, 400).includes('getSettings(db)'), '');
+
+  // 参数校验：这两条不会真的去调模型，所以配了 Key 也照测。
+  const noOrdinal = await post('/api/answer/judge', { nodeId: 'f-role' });
+  check('judge', '判读缺 ordinal 时 400', noOrdinal.status === 400, noOrdinal.status);
+  const noSuch = await post('/api/answer/judge', { nodeId: 'f-role', ordinal: 999, text: '答案' });
+  check('judge', '判读不存在的题时 404 且说清是第几题', noSuch.status === 404 && String(noSuch.body.error ?? '').includes('999'), noSuch.body.error);
+
+  if (settings.body.hasKey) {
+    skipped += 1;
+    console.log('  · judge 层跳过真实判读：你已经配了 Key，验收脚本不花你的 token');
+  } else {
+    const r = await post('/api/answer/judge', { nodeId: 'f-role', ordinal: 1, text: '我写一段答案试试判读这条路。' });
+    check('judge', '没配 Key 时判读返回 200 + unconfigured（不是 4xx，流程不能断）',
+      r.status === 200 && r.body.state === 'unconfigured', { status: r.status, state: r.body.state });
+  }
+
+  // 页面接线：节点页两个按钮都要在（AI 判 + 自己勾）。
+  const nodePage = browserDom('/node.html?id=f-role');
+  if (nodePage === null) {
+    skipped += 1;
+    console.log('  · judge 层跳过页面断言：没有可用的无头浏览器');
+  } else {
+    check('judge', '节点页有「让 AI 判我漏了什么」按钮', nodePage.includes('让 AI 判我漏了什么'), '');
+    check('judge', '节点页留了「不用 AI，我自己勾」这条路', nodePage.includes('不用 AI，我自己勾'), '');
+  }
+
+  // 设置页：三个字段 + 一句「没填 Key 会退回自己勾」的实话。
+  const setPage = browserDom('/settings.html');
+  if (setPage === null) {
+    skipped += 1;
+    console.log('  · judge 层跳过设置页断言：没有可用的无头浏览器');
+  } else {
+    check('judge', '设置页有接口地址 / 模型名 / API Key 三个字段',
+      setPage.includes('id="baseUrl"') && setPage.includes('id="model"') && setPage.includes('id="apiKey"'), '');
+    check('judge', '设置页说清了没填 Key 会怎样', setPage.includes('自己勾'), '');
+    check('judge', '设置页在导航里（能从别的页面点进去）', nodePage?.includes('/settings.html') ?? true, '');
+  }
+}
+
 async function layerViews() {
   const maps = {};
   for (const v of VIEWS) maps[v] = (await get(`/api/map?view=${v}`)).body;

@@ -14,13 +14,15 @@ import {
   searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows, wikiTree,
   getUpstreamCheck,
   recordQuizAttempt, listWrongQuiz, recordQuestionAttempt, listWrongAnswers,
+  getSettings, saveSettings, getJudgeConfig, recordJudgeRun, lastJudgeRun,
 } from './db.mjs';
 import { buildPlan, buildWeeks } from './plan.mjs';
 import { makeClient } from './github.mjs';
 import { runMetadataSync, runDiscovery, needsSync, LOW_SCORE } from './sync.mjs';
 import { checkUpstream, checkIsFresh, pullMissing, linkNodes, freshnessSummary } from './wiki.mjs';
 import { describeCandidate } from './gloss.mjs';
-import { isStatus, isView, VIEW_DEFAULT } from '../../packages/contracts/index.mjs';
+import { judgeAnswer, pingModel } from './judge.mjs';
+import { isStatus, isView, VIEW_DEFAULT, JUDGE_DEFAULTS } from '../../packages/contracts/index.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const WEB_ROOT = join(HERE, '..', 'web');
@@ -222,8 +224,9 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       return json(res, 200, { total: items.length, items });
     }
 
-    // 问答题作答留痕。这里**不判分** —— 用户拍板「不做机器判分，把要点变成清单自己打勾」，
-    // 所以 `hit` 是用户勾上的要点下标，服务端只校验下标、算漏了哪几条、漏了就把节点排回今天。
+    // 问答题作答留痕。服务端**仍然不判分** —— 判读由模型在 /api/answer/judge 里做完，
+    // 这里收到的 `hit` 是用户最终确认的下标（模型预勾过，但他改过）。
+    // 所以这里只做两件事：校验下标合法、算漏了哪几条、漏了就把节点排回今天。
     if (pathname === '/api/answer' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body.nodeId) return json(res, 400, { error: '缺少 nodeId' });
@@ -238,10 +241,66 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       }
     }
 
+    // ── 判读：让模型说「你漏了哪几条」 ────────────────────────────
+    //
+    // 用户 2026-12-13 拍板「接一个模型来真判」。这里只负责转手，判断逻辑在 judge.mjs。
+    // 两条边界：
+    //   · 没配 Key → 200 + state='unconfigured'，**不是** 4xx。没配是正常状态，页面要能照常学。
+    //   · 模型挂了 → 200 + state='failed' + error 人话。外部服务失败不该变成白屏。
+    if (pathname === '/api/answer/judge' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.nodeId) return json(res, 400, { error: '缺少 nodeId' });
+      if (!Number.isInteger(body.ordinal)) return json(res, 400, { error: '缺少 ordinal（第几道题，从 1 数）' });
+      const lesson = getLesson(db, body.nodeId);
+      const q = (lesson?.questions ?? []).find((x) => x.ordinal === body.ordinal);
+      if (!q) return json(res, 404, { error: `这个节点没有第 ${body.ordinal} 道问答题：${body.nodeId}` });
+
+      const result = await judgeAnswer({
+        config: getJudgeConfig(db),
+        question: q.q,
+        keyPoints: q.key_points ?? [],
+        text: body.text ?? '',
+      });
+      // 失败也记 —— 失败的原因本身是他要看的；而且事后能分清「模型判错」与「我答错」。
+      recordJudgeRun(db, {
+        nodeId: body.nodeId,
+        ordinal: body.ordinal,
+        covered: result.covered,
+        missed: result.missed,
+        note: result.note,
+        model: result.model,
+        error: result.error,
+      });
+      return json(res, 200, result);
+    }
+
+    // 设置：读出来的**永远不含明文 Key**（见 db.mjs getSettings 的注释）。
+    if (pathname === '/api/settings' && req.method === 'GET') {
+      return json(res, 200, { ...getSettings(db), defaults: JUDGE_DEFAULTS });
+    }
+
+    if (pathname === '/api/settings' && req.method === 'POST') {
+      const body = await readBody(req);
+      try {
+        return json(res, 200, { ok: true, ...saveSettings(db, body) });
+      } catch (err) {
+        return json(res, 400, { error: err.message });
+      }
+    }
+
+    // 「测一下通不通」：拿一个 token 换一句 ok。与判读分开，免得为了测连通性真去判一道题。
+    if (pathname === '/api/settings/ping' && req.method === 'POST') {
+      return json(res, 200, await pingModel({ config: getJudgeConfig(db) }));
+    }
+
     // 错题本合订本：问答题与客观题各一段。两半本的「算不算错」规则相同（都判最后一次作答），
     // 但判定方式不同（自己勾要点 / 机器比下标），所以分开给而不是硬拼成一个数组。
     if (pathname === '/api/wrong' && req.method === 'GET') {
-      const questions = listWrongAnswers(db);
+      const questions = listWrongAnswers(db).map((q) => ({
+        ...q,
+        // 模型当时怎么判的。判错了要能事后查得到 —— 否则「它说我漏了这条」只能是印象。
+        judge: lastJudgeRun(db, q.nodeId, q.ordinal),
+      }));
       const quiz = listWrongQuiz(db);
       return json(res, 200, { total: questions.length + quiz.length, questions, quiz, quizTotal: quiz.length });
     }
@@ -452,11 +511,13 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'no-store' });
         return res.end(buf);
       }
-      if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html', '/wrong.html'].includes(url.pathname)) {
+      if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html', '/wrong.html', '/settings.html'].includes(url.pathname)) {
         return await renderPage(res, url.pathname.slice(1), {
           stats: getStats(db),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,
           now: new Date().toISOString(),
+          // 设置页的首屏就用这一份：**不含明文 Key**，只给掩码。
+          judge: getSettings(db),
         });
       }
       return await serveStatic(res, url.pathname);

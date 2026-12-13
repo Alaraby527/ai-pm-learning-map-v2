@@ -39,6 +39,8 @@
 - 自测题：`node_questions(id, node_id, q, answer_line, a, key_points, level, ordinal)`
 - 客观题（2026-12-10 新增）：`node_quiz(id, node_id, kind, q, options_json, answer, explain, ordinal)`，`UNIQUE(node_id, ordinal)`
 - 客观题作答（2026-12-10 新增）：`quiz_attempt(id, node_id, ordinal, chosen, correct, at)`
+- 判读设置（2026-12-13 新增）：`app_settings(key, value, updated_at)` —— 一行一个 key，现在装 `judge_base_url` / `judge_model` / `judge_api_key`
+- 判读留痕（2026-12-13 新增）：`judge_runs(id, node_id, ordinal, covered_json, missed_json, note, model, error, at)`
 - 复述：`node_recap(node_id, text, checks_json, updated_at)`
 - 复习卡：`review_card(node_id, state, ease, interval_days, due_at, lapses, reps, last_grade, updated_at)`
 - 复习日志：`review_log(id, node_id, grade, state_before, interval_before, at)`
@@ -96,6 +98,16 @@
   - 问答题每题必须带 `answer_line`（30–60 字，一句话把答案说完），存在 `node_questions.answer_line`，折叠时也显示；正文里 `<b>正确答案</b>` 那一行要一眼能看见
   - 作答落 `quiz_attempt`，错题本按**最后一次作答**判；界面回放上次作答时**不得禁用选项**，并要写明「再点一次可以重做」（否则第一遍答错的人永远翻不了身，错题本只进不出）
   - **两处编辑面必须逐字一致**：`apps/api/seed/lessons/*.json` ↔ `node_quiz` / `node_questions`。改 JSON **必须重新导入**，验收 `layerQuiz()` 会逐行对账题干、答案下标、选项
+- **自测题由模型判读，判不了就退回自己勾**（2026-12-13 用户拍板，**取代**原「不做机器判分，把要点变成清单自己打勾」那条）。用户原话：「正常的顺序应该是，我输入答案，然后ai根据我的回答判断有什么是我没答到的点，然后展示正确答案。然后这个题目放入错题本。」
+  - 顺序是死的：**写 → 模型判（或自己勾）→ 看答案 → 漏的进错题本 → 节点回复习队列**。任何一步都不许跳过，尤其不许一上来就给答案（这正是他报的那个缺陷）
+  - 模型接的是**他自己填的一个 OpenAI 兼容接口**（默认 `https://api.deepseek.com` / `deepseek-chat`，值只写在 `packages/contracts/index.mjs` 的 `JUDGE_DEFAULTS`）。本站零依赖、只连本机，不许内置任何 Key，也不许偷偷换供应商
+  - **明文 Key 只在 `getJudgeConfig(db)` 里出现**，供 `judge.mjs` 发请求；任何回到浏览器的路径（`getSettings`、错误消息、日志、验收输出）只给掩码（前 4 + 后 4）。验收 `layerJudge()` 用 `/sk-[A-Za-z0-9_-]{16,}/` 整串搜响应体，搜到即红
+  - `saveSettings` 的 `apiKey` 是**三态**：`undefined` 不动原值、`''` 清空、非空覆盖。把 `undefined` 当空串处理，就会「改个模型名把 Key 弄没了」
+  - **没配 Key 是正常状态不是错误**：`/api/answer/judge` 回 **200 + `state='unconfigured'`**，页面说清原因并退回自己勾。模型挂了同理（`state='failed'` + 人话原因）。**绝不允许**因为外部服务不可用而卡住学习流程
+  - 模型给的下标必须落在要点范围内，越界/重复/非整数一律丢掉；**抠不出 JSON 就是失败**，不许拿空数组冒充「全对」—— 判错比不判更坏，它会让人跳过真正没学会的那条
+  - **勾永远是用户能改的**：模型只做预勾，最终记进 `question_attempt.hit_json` 的是他确认过的那一版。界面必须写明「机器会判错，以你自己的判断为准」
+  - 每次判读（含失败）都记 `judge_runs`，错题本按这道题读最近一条 —— 模型判错了要能事后查得到，否则「它说我漏了这条」只能是印象
+  - 判读走 `fetch` + `AbortSignal.timeout(JUDGE_TIMEOUT_MS)`，不引 SDK。冒烟脚本只在**没配 Key** 时才走这条路：配了 Key 还跑，就是拿他的 token 做回归
 - **外部知识库原文的许可**（2026-12-10 用户拍板入库）：`wiki_docs` 的正文来自 `archlizheng/AIPM-Wiki`，许可 **CC BY-NC-SA 4.0（署名 / 非商用 / 相同方式共享）**。因此：
   - 来源与许可随行进表（`source` / `license` / `source_url`），**页面上必须显示署名与许可，并保留可点开的原文链接**（用户要求：内容站内读完，但原链接必须还在）
   - 本站只能是个人非商业用途；若要对外分发，含这些正文的衍生部分也必须以 CC BY-NC-SA 4.0 提供并署名

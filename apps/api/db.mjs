@@ -9,7 +9,7 @@ import { LAYERS } from './seed/layers.mjs';
 import { NODES, DEPS } from './seed/nodes.mjs';
 import { RESOURCES, NODE_RESOURCES, VERIFIED_AT } from './seed/resources.mjs';
 import { loadLessons } from './seed/lessons.mjs';
-import { isStale, viewRange, VIEW_DEFAULT, wikiSectionLabel, wikiDirLabel } from '../../packages/contracts/index.mjs';
+import { isStale, viewRange, VIEW_DEFAULT, wikiSectionLabel, wikiDirLabel, JUDGE_DEFAULTS } from '../../packages/contracts/index.mjs';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS layers (
@@ -147,6 +147,32 @@ CREATE TABLE IF NOT EXISTS question_attempt (
   hit_json TEXT NOT NULL,
   at TEXT NOT NULL
 );
+
+-- 设置：一行一个 key。现在只装「判读用哪个模型」这一组，但做成通用的，
+-- 免得以后每加一个开关就再开一张表。
+-- value 列里可能存 API Key —— 所以读出来的口子只给掩码（见 getSettings）。
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- 判读留痕：模型每次判完都记一行。
+-- 为什么要留：模型会判错，而「它上次说我漏了哪几条」是用户唯一能事后复查的证据；
+-- 不留痕的话，判错了只能凭印象吵，说不清是模型错还是自己错。
+-- covered_json / missed_json 存的是要点下标数组，与 node_questions.key_points 对位。
+CREATE TABLE IF NOT EXISTS judge_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id TEXT NOT NULL REFERENCES nodes(id),
+  ordinal INTEGER NOT NULL,
+  covered_json TEXT NOT NULL DEFAULT '[]',
+  missed_json TEXT NOT NULL DEFAULT '[]',
+  note TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  error TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_judge_runs_node ON judge_runs(node_id, ordinal, at);
 
 CREATE TABLE IF NOT EXISTS node_recap (
   node_id TEXT PRIMARY KEY REFERENCES nodes(id),
@@ -839,6 +865,119 @@ export function listWrongQuiz(db) {
 function missedPoints(total, hit) {
   const set = new Set(hit);
   return [...Array(total).keys()].filter((i) => !set.has(i));
+}
+
+// ── 判读设置 ────────────────────────────────────────────────────
+//
+// 用户 2026-12-13 拍板「接一个模型来真判」。这个站零依赖、只连本机，
+// 所以模型只能是他自己填的一个 OpenAI 兼容接口。
+//
+// 两条硬规矩：
+//   1. **明文 Key 只在 getJudgeConfig 里出现**，给调用方拿去发请求；任何回到浏览器的
+//      路径（getSettings、错误消息、日志）都只给掩码。Key 泄给前端 = 写进了 DevTools
+//      和截图里。
+//   2. 没配 Key 是**正常状态**，不是错误。整个功能退回「自己勾」，页面照常用。
+
+const SETTING_KEYS = Object.freeze({
+  baseUrl: 'judge_base_url',
+  model: 'judge_model',
+  apiKey: 'judge_api_key',
+});
+
+/** 掩码：只留头尾，中间不看。短到没法掩的直接全遮，别漏出一半。 */
+function maskKey(key) {
+  const s = String(key ?? '');
+  if (!s) return '';
+  if (s.length <= 12) return '•'.repeat(s.length);
+  return `${s.slice(0, 4)}${'•'.repeat(Math.min(12, s.length - 8))}${s.slice(-4)}`;
+}
+
+/**
+ * 给浏览器看的设置：**永远不含明文 Key**。
+ * `hasKey` 才是页面该判断的东西 —— 有 Key 时输入框留空、占位符显示掩码，
+ * 用户不重填就保持原值（见 saveSettings 的 `undefined` 语义）。
+ */
+export function getSettings(db) {
+  const rows = db.prepare('SELECT key, value FROM app_settings').all();
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  const apiKey = map.get(SETTING_KEYS.apiKey) ?? '';
+  return {
+    baseUrl: map.get(SETTING_KEYS.baseUrl) || JUDGE_DEFAULTS.baseUrl,
+    model: map.get(SETTING_KEYS.model) || JUDGE_DEFAULTS.model,
+    hasKey: Boolean(apiKey),
+    keyMask: maskKey(apiKey),
+  };
+}
+
+/**
+ * 给发请求的人看：含明文 Key。
+ * 只有 judge.mjs 该调这个函数 —— 别在 server.mjs 里顺手拿它去拼响应。
+ */
+export function getJudgeConfig(db) {
+  const rows = db.prepare('SELECT key, value FROM app_settings').all();
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  return {
+    baseUrl: (map.get(SETTING_KEYS.baseUrl) || JUDGE_DEFAULTS.baseUrl).replace(/\/+$/, ''),
+    model: map.get(SETTING_KEYS.model) || JUDGE_DEFAULTS.model,
+    apiKey: map.get(SETTING_KEYS.apiKey) ?? '',
+  };
+}
+
+/**
+ * 存设置。
+ *
+ * `apiKey` 的三态是这里唯一容易搞错的地方：
+ *   - `undefined` → **不动**原值（用户没重填，占位符显示的是掩码，不代表他想清空）
+ *   - `''`        → 清空（他明确想关掉这个功能）
+ *   - 非空字符串   → 覆盖
+ * 把 `undefined` 当成空串处理，会导致「改一下模型名，Key 就没了」。
+ */
+export function saveSettings(db, patch, { now = new Date() } = {}) {
+  const ts = now.toISOString();
+  const up = db.prepare(
+    'INSERT INTO app_settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at'
+  );
+  if (typeof patch.baseUrl === 'string') {
+    const v = patch.baseUrl.trim().replace(/\/+$/, '');
+    up.run(SETTING_KEYS.baseUrl, v, ts);
+  }
+  if (typeof patch.model === 'string') up.run(SETTING_KEYS.model, patch.model.trim(), ts);
+  if (patch.apiKey !== undefined) up.run(SETTING_KEYS.apiKey, String(patch.apiKey).trim(), ts);
+  return getSettings(db);
+}
+
+/** 记一次判读。失败也记 —— 失败的原因本身就是要给他看的东西。 */
+export function recordJudgeRun(db, run, { now = new Date() } = {}) {
+  db.prepare(
+    'INSERT INTO judge_runs (node_id,ordinal,covered_json,missed_json,note,model,error,at) VALUES (?,?,?,?,?,?,?,?)'
+  ).run(
+    run.nodeId,
+    run.ordinal,
+    JSON.stringify(run.covered ?? []),
+    JSON.stringify(run.missed ?? []),
+    run.note ?? '',
+    run.model ?? '',
+    run.error ?? null,
+    now.toISOString()
+  );
+}
+
+/** 这道题最近一次判读（含失败的）。错题本用它回答「模型当时说漏了哪几条」。 */
+export function lastJudgeRun(db, nodeId, ordinal) {
+  const row = db
+    .prepare('SELECT * FROM judge_runs WHERE node_id = ? AND ordinal = ? ORDER BY id DESC LIMIT 1')
+    .get(nodeId, ordinal);
+  if (!row) return null;
+  return {
+    nodeId: row.node_id,
+    ordinal: row.ordinal,
+    covered: parseJson(row.covered_json, []),
+    missed: parseJson(row.missed_json, []),
+    note: row.note,
+    model: row.model,
+    error: row.error,
+    at: row.at,
+  };
 }
 
 /**

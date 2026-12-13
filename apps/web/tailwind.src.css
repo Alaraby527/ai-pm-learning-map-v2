@@ -222,6 +222,16 @@
   .qa-write[readonly] { @apply border-dashed bg-paper-2 text-ink-soft; }
   .qa-check { @apply mt-3 border-t-2 border-hair pt-3; }
   .qa-lead { @apply text-sm leading-7 text-ink-soft; }
+  /* 「让 AI 判我漏了哪几条」的结论条。
+     三种结果（判成了 / 没配 Key / 模型挂了）共用这一条，靠 data-tone 分颜色 ——
+     不另开三个类，否则同一句话在不同分支里会长成三样。 */
+  .qa-judge-note { @apply mt-2 border-l-4 border-hair bg-paper-2 px-3 py-2 text-sm leading-6 text-ink-soft; }
+  .qa-judge-note[data-tone="ok"] { @apply border-success bg-success-bg; }
+  .qa-judge-note[data-tone="warn"] { @apply border-danger bg-warn-bg; }
+  /* 设置页保存/测试的回话。与上面同一条道理：一个位置，靠 tone 变色。 */
+  .state-note { @apply text-sm font-bold text-muted; }
+  .state-note[data-tone="ok"] { @apply text-success; }
+  .state-note[data-tone="warn"] { @apply text-danger; }
   .qa-point { @apply mt-2 flex cursor-pointer items-start gap-2 text-sm leading-6; }
   .qa-point input { @apply mt-1 size-4 shrink-0 accent-primary; }
   .qa-answer { @apply mt-3 border-t-2 border-hair pt-1; }

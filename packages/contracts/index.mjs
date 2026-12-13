@@ -121,6 +121,33 @@ export const QUIZ_EXPLAIN_MAX = 150;
 export const QUIZ_KIND_LABELS = Object.freeze({ single: '单选', judge: '判断' });
 
 /**
+ * 「AI 判我漏了哪几条」的接线参数。
+ *
+ * 用户 2026-12-13 拍板：不要自己打勾，要模型来判。这个站是纯本地的（零 npm 依赖、
+ * 只连 127.0.0.1），所以模型只能是他自己填的一个 OpenAI 兼容接口 —— 没有 Key 时
+ * 整个功能退回「自己勾」，不许假装判过了。
+ *
+ * 默认值只写在这里一份：设置页的占位符、服务端的兜底、验收脚本的断言都从这取。
+ */
+export const JUDGE_DEFAULTS = Object.freeze({
+  baseUrl: 'https://api.deepseek.com',
+  model: 'deepseek-chat',
+});
+
+/** 判读超时。模型慢起来能挂一两分钟，但学习流程不能陪着等。 */
+export const JUDGE_TIMEOUT_MS = 45_000;
+
+/** 判读结果只有三种：判成了 / 没配 Key / 调模型失败。页面按这个分叉，不按错误码猜。 */
+export const JUDGE_STATES = Object.freeze(['ok', 'unconfigured', 'failed']);
+
+export const JUDGE_STATE_LABELS = Object.freeze({
+  ok: '模型判完了',
+  unconfigured: '还没填 Key',
+  failed: '模型没判成',
+});
+
+
+/**
  * 知识库原文的目录名。
  *
  * 上游的目录是英文 slug（04-interview/basics、ai-product-operations），直接显示等于没写。

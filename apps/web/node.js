@@ -184,12 +184,14 @@ function renderQuestions(questions, answers = []) {
             prev?.text ?? ''
           )}</textarea>
           <div class="row-actions spaced">
-            <button class="btn btn-primary qa-reveal" type="button"${open ? ' hidden' : ''}>写完了，对要点</button>
+            <button class="btn btn-primary qa-reveal" type="button"${open ? ' hidden' : ''}>写完了，让 AI 判我漏了什么</button>
+            <button class="btn qa-self" type="button"${open ? ' hidden' : ''}>不用 AI，我自己勾</button>
             <button class="btn qa-redo" type="button"${open ? '' : ' hidden'}>重做这题</button>
             <span class="due-line qa-state">${open ? '这是你上次写的。想重写就点「重做这题」。' : ''}</span>
           </div>
           <div class="qa-check"${open ? '' : ' hidden'}>
-            <p class="qa-lead">这题该说到下面这几条。<b>你答到了的打勾</b> —— 打勾的是你，别骗自己：漏掉的那几条才是你今天真正该带走的。</p>
+            <p class="qa-judge-note" hidden></p>
+            <p class="qa-lead">这题该说到下面这几条。<b>机器勾过的你也可以改</b> —— 它只读你的字面意思，判错了算它的：漏掉的那几条才是你今天真正该带走的。</p>
             ${points
               .map(
                 (p, j) =>
@@ -326,24 +328,93 @@ function bindAnswers(nodeId) {
   for (const box of $$('.qa[data-ordinal]')) {
     const write = box.querySelector('.qa-write');
     const reveal = box.querySelector('.qa-reveal');
+    const self = box.querySelector('.qa-self');
     const redo = box.querySelector('.qa-redo');
     const check = box.querySelector('.qa-check');
     const answer = box.querySelector('.qa-answer');
     const save = box.querySelector('.qa-save');
     const state = box.querySelector('.qa-state');
     const result = box.querySelector('.qa-result');
+    const judgeNote = box.querySelector('.qa-judge-note');
     const points = () => Array.from(box.querySelectorAll('input[data-point]'));
+    const ordinal = () => Number(box.dataset.ordinal);
 
-    reveal.addEventListener('click', () => {
+    /** 打开要点清单。`fromModel` 为真时由调用方先把勾打上、把话说清。 */
+    const openCheck = (hint) => {
+      write.readOnly = true;
+      check.hidden = false;
+      reveal.hidden = true;
+      self.hidden = true;
+      redo.hidden = false;
+      state.textContent = hint;
+    };
+
+    const setJudgeNote = (text, tone) => {
+      judgeNote.hidden = !text;
+      judgeNote.textContent = text;
+      judgeNote.dataset.tone = tone ?? '';
+    };
+
+    /**
+     * 「让 AI 判我漏了什么」——用户 2026-12-13 要的就是这一步。
+     *
+     * 三种结果都必须让流程走下去：判成了就预勾；没配 Key 或模型挂了就说清楚原因、
+     * 退回自己勾。**绝不允许**因为外部服务不可用而卡在这里 —— 那是拿别人的故障罚自己。
+     */
+    reveal.addEventListener('click', async () => {
+      if (!write.value.trim()) {
+        state.textContent = '先写点什么再判 —— 一个字不写就展开，还是等于直接看答案。';
+        return;
+      }
+      const label = reveal.textContent;
+      reveal.disabled = true;
+      reveal.textContent = '正在判…';
+      try {
+        const r = await fetch('/api/answer/judge', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ nodeId, ordinal: ordinal(), text: write.value }),
+        });
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          openCheck('判不了，先自己勾。');
+          setJudgeNote(`判不了：${body.error ?? r.status}。先自己勾，不影响后面。`, 'warn');
+          return;
+        }
+        if (body.state === 'ok') {
+          const covered = new Set(body.covered ?? []);
+          for (const c of points()) c.checked = covered.has(Number(c.dataset.point));
+          openCheck('机器先替你勾了一遍，勾得不对就自己改。改完点「对完了，看答案」。');
+          const missed = (body.missed ?? []).length;
+          setJudgeNote(
+            `模型判：答到了 ${covered.size} 条，漏了 ${missed} 条。${body.note ? `「${body.note}」` : ''} 机器会判错，以你自己的判断为准。`,
+            missed ? 'warn' : 'ok'
+          );
+          return;
+        }
+        if (body.state === 'unconfigured') {
+          openCheck('还没接模型，先自己勾。');
+          setJudgeNote('还没填 API Key，模型判不了。去「设置」填一个就能自动判；现在先自己勾。', 'warn');
+          return;
+        }
+        openCheck('模型没判成，先自己勾。');
+        setJudgeNote(`模型没判成：${body.error ?? '原因不明'}。先自己勾，不影响后面。`, 'warn');
+      } catch (err) {
+        openCheck('判不了，先自己勾。');
+        setJudgeNote(`连不上本站：${err.message}。先自己勾，不影响后面。`, 'warn');
+      } finally {
+        reveal.disabled = false;
+        reveal.textContent = label;
+      }
+    });
+
+    // 不用 AI 的那条路。留着是因为：有 Key 也可能想自己判，而模型慢起来要等几十秒。
+    self.addEventListener('click', () => {
       if (!write.value.trim()) {
         state.textContent = '先写点什么再对要点 —— 一个字不写就展开，还是等于直接看答案。';
         return;
       }
-      write.readOnly = true;
-      check.hidden = false;
-      reveal.hidden = true;
-      redo.hidden = false;
-      state.textContent = '逐条打勾。打完点「对完了，看答案」。';
+      openCheck('逐条打勾。打完点「对完了，看答案」。');
     });
 
     redo.addEventListener('click', () => {
@@ -356,9 +427,11 @@ function bindAnswers(nodeId) {
       answer.innerHTML = '';
       answer.hidden = true;
       reveal.hidden = false;
+      self.hidden = false;
       redo.hidden = true;
       result.textContent = '';
-      state.textContent = '重写一遍，写完再点「写完了，对要点」。';
+      setJudgeNote('', '');
+      state.textContent = '重写一遍，写完再让 AI 判（或者自己勾）。';
       write.focus();
     });
 
