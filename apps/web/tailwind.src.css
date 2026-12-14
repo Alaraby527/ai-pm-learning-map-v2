@@ -269,6 +269,8 @@
   .wrong-opt.right { @apply border-success bg-success-bg font-bold; }
   .wrong-opt.wrong { @apply border-danger bg-warn-bg; }
   .wrong-foot { @apply mt-3 border-t-2 border-hair pt-2 text-xs text-muted; }
+  /* 错题本的每条都得能一键回到那道题。原来只能回到节点页顶部，48 题里自己再翻一遍等于没做闭环。 */
+  .wrong-redo { @apply ml-2 font-bold text-primary no-underline; }
   /* 问答题的「正确答案」：用户要求题目得有正确答案，所以折起来的第一行就是它，
      不让人先读一大段解析才找到哪句话是对的。 */
   .answer-line { @apply mt-2 border-l-4 border-accent bg-paper-2 px-3 py-2 text-sm font-bold text-ink; }

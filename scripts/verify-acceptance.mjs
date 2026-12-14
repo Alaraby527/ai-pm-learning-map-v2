@@ -9,18 +9,26 @@
  * 用法：先启动服务（node apps/api/server.mjs），再 node scripts/verify-acceptance.mjs [baseUrl]
  * 任何一层不通过就以非 0 退出。
  */
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { execFile, spawnSync } from 'node:child_process';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, getUpstreamCheck } from '../apps/api/db.mjs';
 import { loadLessons } from '../apps/api/seed/lessons.mjs';
 import { NODES } from '../apps/api/seed/nodes.mjs';
+import { startTestServer } from './lib/test-server.mjs';
+import { openBrowser } from './lib/browser.mjs';
 import { validateWeeksPayload, validateWikiTreePayload, validateNodeInterview, VIEWS, VIEW_SCOPE, viewRange, WIKI_DIR_LABELS, WIKI_SECTION_LABELS, INTERVIEW_SECTION } from '../packages/contracts/index.mjs';
 
-const BASE = process.argv[2] ?? 'http://127.0.0.1:4317';
-const DB_PATH = fileURLToPath(new URL('../data/app.db', import.meta.url));
+// 不传 baseUrl 就自己起一份真库副本：这一层要 POST 作答与判读，写进真库就等于
+// 往用户的学习记录里塞「不是他写的答案」。
+const testServer = process.argv[2] ? null : await startTestServer({ name: 'acceptance' });
+const BASE = process.argv[2] ?? testServer.url;
+const DB_PATH = testServer?.dbPath ?? fileURLToPath(new URL('../data/app.db', import.meta.url));
+let browser = null;
+browser = await openBrowser({ base: BASE, port: Number(process.env.ACCEPTANCE_CDP_PORT ?? 9411) });
 const results = [];
 let failed = 0;
 let skipped = 0;
@@ -31,20 +39,31 @@ const BROWSERS = [
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
 ];
 
-/** 用无头浏览器取「执行完 JS 之后」的 DOM；没有可用浏览器时返回 null。 */
-function browserDom(path) {
-  const bin = BROWSERS.find((b) => existsSync(b));
-  if (!bin) return null;
-  const profile = mkdtempSync(join(tmpdir(), 'acceptance-'));
+const execFileAsync = promisify(execFile);
+
+/**
+ * 用无头浏览器取「执行完 JS 之后」的 DOM；没有可用浏览器时返回 null。
+ *
+ * 浏览器只开一次，之后每一页都是同一个会话里 `Page.navigate` —— 理由写在
+ * `scripts/lib/browser.mjs` 顶部：每次新起一个 `--dump-dom` 进程，拿到的常常是
+ * 「新建标签页」，重试也还是它。
+ *
+ * 必须是 async：这套验收已改成自己起一份服务器副本，被验收的服务和本脚本在**同一个进程**里。
+ * 原来用 execFileSync 会把事件循环堵死，副本服务器没法响应浏览器，每页都要等满 30 秒超时。
+ */
+async function browserDom(path, { budget = 6000, ready } = {}) {
+  if (!browser) return null;
+  // budget 秒是「至少等这么久」：ready 是「画面出来没有」的判据，budget 是下限。
+  return browser.dom(path, { ready, timeoutMs: Math.max(budget * 1000, 20000) });
+}
+
+function closeBrowser() {
   try {
-    return execFileSync(
-      bin,
-      ['--headless=new', '--no-sandbox', '--disable-gpu', `--user-data-dir=${profile}`, '--virtual-time-budget=6000', `--dump-dom`, BASE + path],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000 }
-    );
+    browser?.close();
   } catch {
-    return null;
+    /* 浏览器可能压根没起来 */
   }
+  browser = null;
 }
 
 function check(layer, name, ok, detail = '') {
@@ -118,18 +137,45 @@ const post = async (path, body) => {
 };
 
 // ── 第 1 层：测试 ──────────────────────────────────────────────
-function layerState() {
+async function layerState() {
   let out = '';
   let ok = true;
+  let errCode = '';
+  // 必须显式用**这个文件所在仓库的根目录**：`node --test` 不带路径时测的是「当前目录」，
+  // 传了 baseUrl 从别处启动时就会一个测试文件都找不到（输出 0 字，pass=0 fail=0）——
+  // 那不是「测试挂了」，是「根本没跑到测试」。
+  const repoRoot = fileURLToPath(new URL('..', import.meta.url));
   try {
-    out = execFileSync('node', ['--test'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    // 「pass=0 fail=0」意味着一个数都没读出来，而不是「测试全挂了」。
+    // 最可能是输出被 maxBuffer 截断 —— 现在有 200 个测试，默认 1MB 已经贴着上限。
+    // 直接把子进程的 stdout/stderr 写进临时文件，不经过管道。
+    // 管道这条路在这个脚本里读出过 0 字节（exit 0、没有报错、就是没有输出），
+    // 而同样的命令在独立进程里跑得好好的 —— 与其猜，不如换一条不依赖管道缓冲的通道。
+    const logFile = join(tmpdir(), `accept-test-${process.pid}.log`);
+    const fd = openSync(logFile, 'w');
+    const r = spawnSync('node', ['--test'], { cwd: repoRoot, stdio: ['ignore', fd, fd], timeout: 180000 });
+    closeSync(fd);
+    out = readFileSync(logFile, 'utf8');
+    rmSync(logFile, { force: true });
+    if (r.status !== 0) {
+      ok = false;
+      errCode = `exit=${r.status}${r.signal ? ` signal=${r.signal}` : ''}${r.error ? ` ${r.error.code}` : ''}`;
+    }
   } catch (err) {
     ok = false;
-    out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+    errCode = `${err.code ?? ''} ${err.signal ?? ''}`.trim();
   }
   const pass = Number(out.match(/^# pass (\d+)$/m)?.[1] ?? 0);
   const fail = Number(out.match(/^# fail (\d+)$/m)?.[1] ?? 0);
-  check('state', 'node --test 全部通过', ok && fail === 0, `pass=${pass} fail=${fail}`);
+  // 读不出数字就别装作「0 个失败」：那会让一条真红变成一句「测试全挂了」的空话。
+  check(
+    'state',
+    'node --test 全部通过',
+    ok && fail === 0 && pass > 0,
+    pass === 0 && fail === 0
+      ? `一个数都没读到（${errCode || '没有报错'}，输出 ${out.length} 字）：${(out.match(/^[^\n]*$/m)?.[0] ?? '').slice(0, 120)}`
+      : `pass=${pass} fail=${fail}`
+  );
   check('state', '测试数量 ≥ 60', pass >= 60, `pass=${pass}`);
 }
 
@@ -203,12 +249,18 @@ async function layerLearn() {
   const dbLessons = rows('SELECT COUNT(*) c FROM node_lessons');
   const dbQuestions = rows('SELECT COUNT(*) c FROM node_questions');
   const dbCards = rows('SELECT COUNT(*) c FROM review_card');
+  const dueGradedRows = rows(
+    "SELECT COUNT(*) c FROM review_card WHERE substr(due_at,1,10) <= date('now','localtime') AND reps > 0"
+  );
   const health = await get('/api/health');
   const fileQuestions = lessons.reduce((s, l) => s + l.questions.length, 0);
   check('content', '每份课都通过契约体检（零跳过）', badLessons.length === 0, badLessons.length ? JSON.stringify(badLessons[0]) : `合格 ${lessons.length} 份`);
   check('content', '课程文件数 == 数据库行数 == /api/health', dbLessons === lessons.length && health.body.learn.node_lessons === lessons.length, `db=${dbLessons} file=${lessons.length} api=${health.body.learn.node_lessons}`);
   check('content', '自测题数 == 文件题目总数 == /api/health', dbQuestions === fileQuestions && health.body.learn.node_questions === fileQuestions, `db=${dbQuestions} file=${fileQuestions} api=${health.body.learn.node_questions}`);
-  check('content', '每个有课的节点都排进了复习队列', dbCards === dbLessons && health.body.learn.due_today === dbLessons, `cards=${dbCards} lessons=${dbLessons} due=${health.body.learn.due_today}`);
+  // 每个有课的节点都有卡，但**没打过分的卡不进今天的队列** —— 没学过的东西不是该复习的东西。
+  // 原来这条断言的是「due_today == 课程数」，等于把「新人一打开首页就看到 48 张第 0 次复习」当成正确。
+  check('content', '每个有课的节点都有复习卡', dbCards === dbLessons, `cards=${dbCards} lessons=${dbLessons}`);
+  check('content', '没打过分的卡不算今天到期（due_today 只数学过的）', health.body.learn.due_today === dueGradedRows, `due=${health.body.learn.due_today} 打过分的到期卡=${dueGradedRows}`);
 
   // 课程覆盖：前两层写完不算完，后三层曾长期是空壳（节点页成了跳板，违反 AGENTS.md「节点页是老师」）
   const taught = new Set(lessons.map((l) => l.node_id));
@@ -343,7 +395,7 @@ async function layerPage() {
 
   // 首屏第一张卡：API 的第一个节点必须出现在浏览器执行后的 DOM 里
   const firstNode = api.body.layers[0].nodes[0];
-  const dom = browserDom('/');
+  const dom = await browserDom('/');
   if (!dom) {
     skipped += 1;
     results.push({ layer: 'page', name: '首屏第一张卡来自同一个 API', skipped: true, detail: '本机没有可用无头浏览器' });
@@ -355,7 +407,7 @@ async function layerPage() {
   }
 
   // AC-5 的第三条：计划页必须解释「为什么比公式算出来的多几天」
-  const planDom = browserDom('/plan.html');
+  const planDom = await browserDom('/plan.html');
   if (!planDom) {
     skipped += 1;
     results.push({ layer: 'page', name: '计划页说明了为什么天数多于总时长÷每日时长', skipped: true, detail: '本机没有可用无头浏览器' });
@@ -364,7 +416,7 @@ async function layerPage() {
   }
 
   // 节点页：七段内容必须真的渲染出来，且不许把学习推回外链
-  const nodeDom = browserDom('/node.html?id=f-role');
+  const nodeDom = await browserDom('/node.html?id=f-role');
   if (!nodeDom) {
     skipped += 1;
     results.push({ layer: 'page', name: '节点页渲染出七段内容', skipped: true, detail: '本机没有可用无头浏览器' });
@@ -378,7 +430,7 @@ async function layerPage() {
   }
 
   // 首页复习队列：必须显示今天到期张数，且数字与 API 一致
-  const homeDom = browserDom('/');
+  const homeDom = await browserDom('/');
   if (!homeDom) {
     skipped += 1;
     results.push({ layer: 'page', name: '首页复习队列显示到期张数', skipped: true, detail: '本机没有可用无头浏览器' });
@@ -386,8 +438,24 @@ async function layerPage() {
     const m = homeDom.match(/id="due-count">([^<]+)</);
     const shown = m ? Number(m[1].trim()) : NaN;
     const api = await get('/api/review?limit=3');
-    check('page', '首页复习队列显示到期张数', shown === api.body.counts.due_today && shown > 0, `html=${m ? m[1].trim() : '未找到'} api=${api.body.counts.due_today}`);
-    check('page', '首页复习队列渲染出前三张卡', (homeDom.match(/node\.html\?id=/g) ?? []).length >= api.body.items.length && api.body.items.length > 0, `items=${api.body.items.length}`);
+    check('page', '首页复习队列显示到期张数', shown === api.body.counts.due_today, `html=${m ? m[1].trim() : '未找到'} api=${api.body.counts.due_today}`);
+
+    // 队列里「有卡」这件事得真画出来才算验过。真库里可能一张学过的都没有，
+    // 那就往副本里种一张：答错 → 当天回炉，这是用户点「忘了」之后的真实状态。
+    if (!api.body.items.length) {
+      // 这一层的 `plan` 在下面才取，别在这里引用它（会撞 TDZ：Cannot access 'plan' before initialization）。
+      const seedPlan = await get('/api/plan?view=all');
+      await post('/api/review', { nodeId: seedPlan.body.days[0].nodes[0].id, grade: 0 });
+    }
+    const seeded = await get('/api/review?limit=3');
+    const seededDom = await browserDom('/');
+    const shown2 = Number(seededDom?.match(/id="due-count">([^<]+)</)?.[1]?.trim() ?? NaN);
+    check(
+      'page',
+      '首页复习队列渲染出前三张卡',
+      seeded.body.items.length > 0 && shown2 === seeded.body.counts.due_today && (seededDom.match(/node\.html\?id=/g) ?? []).length >= seeded.body.items.length,
+      `items=${seeded.body.items.length} html=${shown2}`
+    );
   }
 
   // 首页推进表：周表必须和日计划是同一件事的两种刻度，而且和复习队列分区共存（不合并）
@@ -473,7 +541,7 @@ async function layerFreshness() {
   check('fresh', '拉取的 added / failed 永远是数组（前端拿它取 .length）', Array.isArray(pull.added) && Array.isArray(pull.failed), `added=${typeof pull.added} failed=${typeof pull.failed}`);
   check('fresh', '无差异的拉取不动站内篇数', pull.wiki?.local === docs && db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c === docs, `api=${pull.wiki?.local} db=${docs}`);
 
-  const home = browserDom('/?freshness=1');
+  const home = await browserDom('/?freshness=1');
   if (!home) {
     skipped += 1;
     results.push({ layer: 'fresh', name: '首页能看见新鲜度、能拉取', skipped: true, detail: '本机没有可用无头浏览器' });
@@ -526,7 +594,10 @@ await layer('wiki', layerWiki);
 await layer('nav', layerWikiNav);
 await layer('fresh', layerFreshness);
 await layer('page', layerPage);
-process.exit(report() ? 0 : 1);
+const ok = report();
+closeBrowser();
+await testServer?.close();
+process.exit(ok ? 0 : 1);
 
 /**
  * 闭卷自测一组。
@@ -575,7 +646,7 @@ async function layerAnswer() {
     const truth = db
       .prepare('SELECT answer_line FROM node_questions WHERE node_id = ? AND ordinal = ?')
       .get(probe.id, probe.q.ordinal);
-    const dom = browserDom(`/node.html?id=${probe.id}`);
+    const dom = await browserDom(`/node.html?id=${probe.id}`);
     if (!dom) {
       check('answer', '浏览器能起来（页面闸门需要它）', false, '没有可用的无头浏览器');
     } else {
@@ -597,6 +668,18 @@ async function layerAnswer() {
   check('answer', `每道问答题的答案行都在 30–60 字且不外链（${rows.length} 道）`, bad.length === 0, bad.length ? `${bad[0].node_id} 第 ${bad[0].ordinal} 题` : `${rows.length} 道全合格`);
 
   // ④ 闭环闸门：答错要进错题本，节点要回炉。
+  //
+  // 副本库里可能一次都没答过（用户新装就是这个状态）。那就**真答一次**再验 ——
+  // 否则「作答有留痕」这条在真库上绿、在副本上红，红的原因还是「你没答过」这种与代码无关的事。
+  if (probe) {
+    const seeded = await post('/api/answer', {
+      nodeId: probe.id,
+      ordinal: probe.q.ordinal,
+      text: '一段只答到一半的答案。',
+      hit: [],
+    });
+    check('answer', '作答接口能把一次作答落库', seeded.status === 200 && seeded.body.ok === true, `${probe.id} 第 ${probe.q.ordinal} 题`);
+  }
   const attempts = db.prepare('SELECT COUNT(*) c FROM question_attempt').get().c;
   const wrong = await get('/api/wrong');
   check('answer', '/api/wrong 给出错题本（两半本分开给）', wrong.status === 200 && Array.isArray(wrong.body.questions) && Array.isArray(wrong.body.quiz), `问答 ${wrong.body.questions?.length ?? 0} 条 / 客观 ${wrong.body.quiz?.length ?? 0} 条`);
@@ -651,7 +734,7 @@ async function layerCandidates() {
   check('candidates', `有 GitHub 原始描述的候选（${withDesc}/${items.length}）`, withDesc >= items.length - 5, `${items.length - withDesc} 个上游没写`);
 
   // 页面上真的画出来了，不是只有接口对。
-  const dom = browserDom('/candidates.html');
+  const dom = await browserDom('/candidates.html');
   if (!dom) {
     check('candidates', '浏览器能起来（页面闸门需要它）', false, '没有可用的无头浏览器');
     db.close();
@@ -718,7 +801,7 @@ async function layerJudge() {
   }
 
   // 页面接线：节点页两个按钮都要在（AI 判 + 自己勾）。
-  const nodePage = browserDom('/node.html?id=f-role');
+  const nodePage = await browserDom('/node.html?id=f-role');
   if (nodePage === null) {
     skipped += 1;
     console.log('  · judge 层跳过页面断言：没有可用的无头浏览器');
@@ -728,7 +811,7 @@ async function layerJudge() {
   }
 
   // 设置页：三个字段 + 一句「没填 Key 会退回自己勾」的实话。
-  const setPage = browserDom('/settings.html');
+  const setPage = await browserDom('/settings.html');
   if (setPage === null) {
     skipped += 1;
     console.log('  · judge 层跳过设置页断言：没有可用的无头浏览器');
@@ -857,7 +940,7 @@ async function layerInterview() {
     .get(...withIv.map((n) => n.id));
   const top = withIv.find((n) => n.id === topRow?.id) ?? withIv.slice().sort((a, b) => b.interviewHits - a.interviewHits)[0];
   const topBody = (await get(`/api/node/${encodeURIComponent(top.id)}`)).body;
-  const nodePage = browserDom(`/node.html?id=${encodeURIComponent(top.id)}`);
+  const nodePage = await browserDom(`/node.html?id=${encodeURIComponent(top.id)}`);
   if (nodePage === null) {
     skipped += 1;
     console.log('  · interview 层跳过页面断言：没有可用的无头浏览器');
@@ -900,7 +983,7 @@ async function layerInterview() {
     }
 
     // 导航：入口在节点页与计划页，倒推页没了就不能再有指向它的链接。
-    const planPage = browserDom('/plan.html?view=all');
+    const planPage = await browserDom('/plan.html?view=all');
     check('interview', '计划页的面试标号能点进节点页', planPage === null || !planPage.includes('/interview.html'), '');
     check('interview', '节点页的真题区块可以被 #interview 直接定位', nodePage.includes('id="interview"'), '');
   }
@@ -957,7 +1040,7 @@ async function layerViews() {
     VIEWS.every((v) => maps[v].layers.flatMap((l) => l.nodes).length === maps[v].stats.nodeCount),
     VIEWS.map((v) => `${v}:${maps[v].stats.nodeCount}`).join(' '));
 
-  const home = browserDom('/?view=beginner');
+  const home = await browserDom('/?view=beginner');
   if (!home) {
     check('views', '地图页可渲染', false, '没有可用的无头浏览器');
     return;
@@ -971,7 +1054,7 @@ async function layerViews() {
   check('views', '首页写清本档覆盖哪几层',
     home.includes(VIEW_SCOPE.beginner.span) && home.includes(VIEW_SCOPE.career.span), '');
 
-  const planDom = browserDom('/plan.html?view=career');
+  const planDom = await browserDom('/plan.html?view=career');
   check('views', '计划页也写清层数范围，不只写「面试与晋升」',
     Boolean(planDom && planDom.includes('面试与晋升 · 第 5 层')), '');
   check('views', '计划页不再出现「本档新增 / 前面档已有」这类叠层说法',
@@ -1063,7 +1146,7 @@ async function layerQuiz() {
     Array.isArray(wrong.items) && wrong.items.every((w) => Array.isArray(w.options) && w.options.length >= 2),
     `${wrong.total} 条`);
 
-  const dom = browserDom('/node.html?id=f-role');
+  const dom = await browserDom('/node.html?id=f-role');
   if (!dom) {
     check('quiz', '节点页可渲染', false, '没有可用的无头浏览器');
     return;
@@ -1180,32 +1263,21 @@ async function layerWiki() {
   }
 
   // 页面层：真实浏览器里必须能读到正文、看到署名，并且搜索能出结果
-  const domOf = (url) => {
-    for (const bin of BROWSERS) {
-      if (!existsSync(bin)) continue;
-      try {
-        const profile = mkdtempSync(join(tmpdir(), 'acceptance-wiki-'));
-        const out = execFileSync(
-          bin,
-          ['--headless=new', '--no-sandbox', '--disable-gpu', `--user-data-dir=${profile}`, '--virtual-time-budget=6000', '--dump-dom', url],
-          { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
-        );
-        if (out.includes('<html')) return out;
-      } catch {
-        /* 换下一个浏览器 */
-      }
-    }
-    return null;
-  };
+  // 走 async 的 browserDom：execFileSync 会堵住事件循环，而副本服务器就在同一进程里，
+  // 浏览器永远等不到响应，最后只能超时 → 这三条永远显示「没有可用的无头浏览器」。
+  // wiki 页面要先拉目录树（215 篇）再渲染，所以每一页都给一个「画面出来没有」的判据。
+  // 浏览器是常驻的（scripts/lib/browser.mjs），这里不再重试 —— 等不到就返回当时的 DOM，
+  // 让断言自己红。重试会把「页面根本画不出来」伪装成「慢」。
+  const domOf = (path, ready) => browserDom(path, { budget: 20, ready });
   const proverb = (sample.markdown.match(/[\u4e00-\u9fa5，。、；：（）「」]{14,}/g) ?? [])[0]?.slice(0, 12) ?? '';
-  const home = domOf(`${BASE}/wiki.html`);
+  const home = await domOf('/wiki.html', /wiki\.html\?path=/);
   if (!home) {
     check('wiki', '知识库页可渲染', false, '没有可用的无头浏览器');
   } else {
     check('wiki', '知识库页显示署名与许可', home.includes('CC BY-NC-SA') && home.includes('AIPM-Wiki'), home.includes('CC BY-NC-SA') ? '已署名' : '页面上找不到许可声明');
     check('wiki', '知识库页列出全部原文', (home.match(/wiki\.html\?path=/g) ?? []).length >= 50, `列表里 ${(home.match(/wiki\.html\?path=/g) ?? []).length} 条`);
   }
-  const docDom = domOf(`${BASE}/wiki.html?path=${encodeURIComponent(sample.path)}`);
+  const docDom = await domOf(`/wiki.html?path=${encodeURIComponent(sample.path)}`, /md-body|原文/);
   if (!docDom) {
     check('wiki', '原文能在站内读完', false, '没有可用的无头浏览器');
   } else {
@@ -1213,7 +1285,7 @@ async function layerWiki() {
     check('wiki', '原文正文在站内渲染出来（不是把学习推回外链）', hasText, hasText ? `命中「${proverb}」` : `没有找到正文片段「${proverb}」`);
     check('wiki', '原文页保留可点开的原链接', /href="https:\/\/github\.com\/archlizheng\/AIPM-Wiki/.test(docDom), '');
   }
-  const searchDom = domOf(`${BASE}/wiki.html?q=${encodeURIComponent('幻觉')}`);
+  const searchDom = await domOf(`/wiki.html?q=${encodeURIComponent('幻觉')}`, /wiki\.html\?path=/);
   if (!searchDom) {
     check('wiki', '搜索页可渲染', false, '没有可用的无头浏览器');
   } else {
@@ -1338,7 +1410,7 @@ async function layerWikiNav() {
 
   // 上面全是读源码。大纲是**客户端现算**的，源码读得再细也只能证明「接线在」，
   // 证明「真的画出来了」必须跑一次浏览器拿执行完 JS 的 DOM。
-  const dom = browserDom('/wiki.html?path=03-case-studies/chatbot-assistant/doubao.md');
+  const dom = await browserDom('/wiki.html?path=03-case-studies/chatbot-assistant/doubao.md');
   const tocLinks = dom ? (dom.match(/class="toc-link/g) ?? []).length : -1;
   check('nav', '浏览器里真的把本文大纲画出来了（不只是接了线）', tocLinks >= 8, dom ? `${tocLinks} 个大纲条目` : '没有可用的浏览器');
   const thirdColOn = dom ? /wiki-main[^"]*has-toc/.test(dom) : false;

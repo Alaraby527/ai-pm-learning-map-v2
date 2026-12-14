@@ -682,14 +682,19 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
   return { server, db, log, startSyncInBackground, startWikiCheckInBackground };
 }
 
-export async function startServer({ port = Number(process.env.PORT ?? 4317), host = '127.0.0.1', ...opts } = {}) {
+export async function startServer({ port = Number(process.env.PORT ?? 4317), host = '127.0.0.1', background = true, ...opts } = {}) {
   const app = createApp(opts);
   const client = opts.client ?? makeClient();
-  app.startSyncInBackground();
-  app.startWikiCheckInBackground();
+  // 回归用的副本服务器把 background 关掉：它本来就不该在测试里去打 GitHub
+  // （打的是真网络、真限速，而且会把一次「页面渲染慢」变成随机红）。
+  if (background) {
+    app.startSyncInBackground();
+    app.startWikiCheckInBackground();
+  }
 
   // 常驻进程每小时检查一次，是否到了该同步的时间点由 needsSync / checkIsFresh 决定。
   const timer = setInterval(() => {
+    if (!background) return;
     app.startSyncInBackground();
     app.startWikiCheckInBackground();
   }, 3600 * 1000);

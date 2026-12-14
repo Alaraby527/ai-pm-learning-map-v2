@@ -14,15 +14,20 @@
  *
  *     node scripts/smoke-interview-loop.mjs
  *
- * 会往当前库写一条真题作答（错题本本来就是这个用途）。
+ * 默认打的是**真库副本**（`scripts/lib/test-server.mjs`）：冒烟要写真题作答，
+ * 但那份作答不是用户写的，绝不能落进他的学习记录里。
  */
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { startTestServer } from './lib/test-server.mjs';
 
 const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const PORT = 9334;
 const NODE_ID = 'a-rag';
-const BASE = 'http://127.0.0.1:4317';
+
+// 默认自己起一台一次服务器（真库的副本，Key 已清空）；显式传 baseUrl 才打已有的服务。
+const testServer = process.argv[2] ? null : await startTestServer({ name: 'smoke-iv' });
+const BASE = process.argv[2] ?? testServer.url;
 
 const results = [];
 const check = (name, pass, detail = '') => {
@@ -304,6 +309,7 @@ try {
 } finally {
   cdp?.close();
   edge.kill();
+  await testServer?.close();
 }
 
 const failed = results.filter((r) => !r.pass);

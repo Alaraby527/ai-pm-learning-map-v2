@@ -1241,6 +1241,9 @@ export function listDueReviews(db, { today = todayStr(), limit = 20 } = {}) {
          FROM review_card c
          JOIN nodes n ON n.id = c.node_id
         WHERE substr(c.due_at, 1, 10) <= ?
+          -- 没打过分的卡不算「该复习」：它只是还没学过的东西。
+          -- 少了这一条，新人打开首页会看到 48 张「第 0 次复习」的卡在排队。
+          AND c.reps > 0
         ORDER BY c.due_at, c.node_id
         LIMIT ?`
     )
@@ -1268,7 +1271,7 @@ export function countLearnRows(db, { today = todayStr() } = {}) {
     node_recap: t('node_recap'),
     review_card: t('review_card'),
     review_log: t('review_log'),
-    due_today: db.prepare('SELECT COUNT(*) AS c FROM review_card WHERE substr(due_at,1,10) <= ?').get(today).c,
+    due_today: db.prepare('SELECT COUNT(*) AS c FROM review_card WHERE substr(due_at,1,10) <= ? AND reps > 0').get(today).c,
   };
 }
 
@@ -1465,7 +1468,12 @@ export function listWrongInterview(db) {
   return db
     .prepare(
       `SELECT a.doc_id AS docId, a.text, a.hit_json AS hitJson, a.key_points_json AS kpJson,
-              a.note, a.at, d.path, d.title, q.answer_line AS answerLine, q.answer_html AS answerHtml
+              a.note, a.at, d.path, d.title, q.answer_line AS answerLine, q.answer_html AS answerHtml,
+              -- 这道题挂在哪几个节点上：错题本要能直接点回原位去重做，
+              -- 只给「读原文」等于把复习推回外链。
+              (SELECT nw.node_id FROM node_wiki nw WHERE nw.doc_id = a.doc_id ORDER BY nw.node_id LIMIT 1) AS nodeId,
+              (SELECT n.title FROM node_wiki nw JOIN nodes n ON n.id = nw.node_id
+                WHERE nw.doc_id = a.doc_id ORDER BY nw.node_id LIMIT 1) AS nodeTitle
          FROM interview_attempt a
          JOIN wiki_docs d ON d.id = a.doc_id
          LEFT JOIN interview_qa q ON q.doc_id = a.doc_id
@@ -1487,6 +1495,8 @@ export function listWrongInterview(db) {
         note: r.note,
         answerLine: r.answerLine ?? null,
         answerHtml: r.answerHtml ?? null,
+        nodeId: r.nodeId ?? null,
+        nodeTitle: r.nodeTitle ?? null,
         at: r.at,
       };
     })

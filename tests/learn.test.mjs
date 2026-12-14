@@ -102,13 +102,21 @@ test('insertLesson 幂等：重复装载同一份课不会让题目翻倍', () =
   assert.equal(countLearnRows(db).node_lessons, loadLessons().lessons.length, '装载份数与文件数不一致');
 });
 
-test('每个有课的节点都自动生成一张「今天到期」的复习卡', () => {
+test('每个有课的节点都有复习卡，但没打过分的卡不进今天的队列', () => {
   const db = initDb(':memory:');
   const { lessons } = loadLessons();
+  const cards = db.prepare('SELECT COUNT(*) AS c FROM review_card').get().c;
+  assert.equal(cards, lessons.length, '每个有课的节点都该有卡');
+  // 没学过的东西不是「该复习」的东西。少了这条，新人打开首页会看到一屏「第 0 次复习」。
+  assert.equal(listDueReviews(db, { limit: 100 }).length, 0, '新卡不该排在今天');
+  assert.equal(countLearnRows(db).due_today, 0);
+
+  gradeReview(db, lessons[0].node_id, 0); // 答错 → 当天回炉
   const due = listDueReviews(db, { limit: 100 });
-  assert.equal(due.length, lessons.length, `到期卡数应等于课程数，实际 ${due.length}`);
+  assert.equal(due.length, 1, `打过一样分的才排队，实际 ${due.length}`);
+  assert.equal(due[0].nodeId, lessons[0].node_id);
   assert.ok(due.every((r) => r.hasLesson === true), '队列里有节点没有课');
-  assert.equal(countLearnRows(db).due_today, lessons.length);
+  assert.equal(countLearnRows(db).due_today, 1);
 });
 
 test('复述可以存、可以读回，自评勾选跟着一起存', () => {
@@ -139,7 +147,7 @@ test('复习调度：新卡先给 1 天，答对按 ease 拉长，答错当天�
   assert.equal(wrong.dueAt.slice(11), '23:59:00');
   assert.equal(wrong.lapses, 1);
   assert.equal(Math.round(wrong.ease * 100) / 100, 2.3, '答错 ease 应 −0.2');
-  assert.equal(countLearnRows(db).due_today, loadLessons().lessons.length, '回炉后它今天仍应到期');
+  assert.equal(countLearnRows(db).due_today, 1, '回炉后只有它今天到期，别的卡还没学过');
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM review_log').get().c, 3, '每次打分都要留一条日志');
 });
 
@@ -272,7 +280,7 @@ test('三层一致：课程文件数 = 数据库行数 = 接口返回数', async
     assert.equal(api.body.learn.node_lessons, files, `接口报 ${api.body.learn.node_lessons} 份课`);
     const queue = await app.get('/api/review?limit=5');
     assert.equal(queue.status, 200);
-    assert.equal(queue.body.counts.due_today, files);
+    assert.equal(queue.body.counts.due_today, 0, '一套没人学过的课，今天不该有复习项');
     assert.ok(queue.body.today.match(/^\d{4}-\d{2}-\d{2}$/), `today 格式不对：${queue.body.today}`);
   } finally {
     await app.close();

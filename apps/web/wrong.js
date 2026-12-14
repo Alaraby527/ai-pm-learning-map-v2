@@ -16,7 +16,7 @@ const esc = (s) =>
 const $ = (sel) => document.querySelector(sel);
 const KEYS = ['A', 'B', 'C', 'D', 'E'];
 const key = (i) => KEYS[i] ?? String(i + 1);
-const nodeHref = (id) => `/node.html?id=${encodeURIComponent(id)}`;
+const nodeHref = (id, anchor) => `/node.html?id=${encodeURIComponent(id)}${anchor ? '#' + anchor : ''}`;
 const day = (at) => esc(String(at ?? '').slice(0, 10));
 
 /**
@@ -51,7 +51,7 @@ function questionCard(w) {
       </div>
       <p class="answer-line"><b>正确答案</b>${esc(w.answerLine)}</p>
       <p>${esc(w.a)}</p>
-      <div class="wrong-foot">出自 <a href="${nodeHref(w.nodeId)}">${esc(w.nodeTitle)}</a> 第 ${w.ordinal} 题 · 上次作答 ${day(w.at)}</div>
+      <div class="wrong-foot">出自 <a href="${nodeHref(w.nodeId, 'q-' + w.ordinal)}">${esc(w.nodeTitle)}</a> 第 ${w.ordinal} 题 · 上次作答 ${day(w.at)}<a class="wrong-redo" href="${nodeHref(w.nodeId, 'q-' + w.ordinal)}">回去重做 →</a></div>
     </div>
   </div>`;
 }
@@ -83,7 +83,9 @@ function interviewCard(z) {
       ${z.note ? `<p class="qa-judge-note">模型当时的判断：「${esc(z.note)}」</p>` : ''}
       ${z.answerLine ? `<p class="answer-line"><b>正确答案</b>${esc(z.answerLine)}</p>` : ''}
       ${z.answerHtml ? `<div class="qa-answer-body">${z.answerHtml}</div>` : ''}
-      <p class="table-note"><a href="/wiki.html?path=${encodeURIComponent(z.path)}">读原文 →</a></p>
+      <p class="table-note">${
+        z.nodeId ? `<a href="${nodeHref(z.nodeId, 'iv-' + z.docId)}">回节点页重做 →</a> · ` : ''
+      }<a href="/wiki.html?path=${encodeURIComponent(z.path)}">读原文 →</a></p>
     </div>
   </div>`;
 }
@@ -102,7 +104,7 @@ function quizCard(z) {
         })
         .join('')}</div>
       <p class="quiz-verdict">你选了 <span class="err">${key(z.chosen)}</span>，正确是 <span class="ok">${key(z.answer)}</span>。${esc(z.explain)}</p>
-      <div class="wrong-foot">出自 <a href="${nodeHref(z.nodeId)}">${esc(z.nodeTitle)}</a> 第 ${z.ordinal} 题 · 上次作答 ${day(z.at)}</div>
+      <div class="wrong-foot">出自 <a href="${nodeHref(z.nodeId, 'z-' + z.ordinal)}">${esc(z.nodeTitle)}</a> 第 ${z.ordinal} 题 · 上次作答 ${day(z.at)}<a class="wrong-redo" href="${nodeHref(z.nodeId, 'z-' + z.ordinal)}">回去重做 →</a></div>
     </div>
   </div>`;
 }

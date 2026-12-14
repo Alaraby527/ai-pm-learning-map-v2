@@ -191,7 +191,7 @@ function renderQuestions(questions, answers = []) {
       const hit = new Set(prev?.hit ?? []);
       const open = Boolean(prev);
       const missed = points.length - hit.size;
-      return `<div class="qa" data-ordinal="${ordinal}">
+      return `<div class="qa" data-ordinal="${ordinal}" id="q-${ordinal}">
         <div class="qa-head">
           <span class="badge">${esc(QUESTION_LEVEL_LABELS[q.level] ?? q.level)}</span>
           <span class="qa-q">${esc(q.q)}</span>
@@ -228,9 +228,10 @@ function renderQuestions(questions, answers = []) {
             ${
               // 没作答过的题，服务端根本不下发答案（见 db.mjs 的 getLesson）。
               // 这块留空，等「对完了，看答案」的响应把内容填进来。
+              // **闭合占位**：作答后由 answerLine() 填进这行；空 div 是塌的，划线样式画不出来。
               open
                 ? `<p class="answer-line"><b>正确答案</b>${esc(q.answer_line ?? '')}</p><p>${esc(q.a)}</p>`
-                : ''
+                : '<p class="answer-line" hidden></p>'
             }
           </div>
         </div>
@@ -251,7 +252,7 @@ function renderQuiz(quiz) {
   if (!quiz?.length) return '';
   return quiz
     .map(
-      (z) => `<div class="quiz" data-ordinal="${z.ordinal}" data-answer="${z.answer}">
+      (z) => `<div class="quiz" data-ordinal="${z.ordinal}" id="z-${z.ordinal}" data-answer="${z.answer}">
         <div class="quiz-head">
           <span class="badge badge-soft">${esc(QUIZ_KIND_LABELS[z.kind] ?? z.kind)}</span>
           <span class="qa-q">${esc(z.q)}</span>
@@ -286,14 +287,15 @@ function bindQuiz(quiz, nodeId) {
 }
 
 /**
- * @param replay 只看不回放。回放时**不能禁用选项** —— 错题本是按「最后一次作答」判的，
- *   如果答过就锁死，第一遍答错的人在界面上永远翻不了身，错题本只进不出。
+ * @param replay 只看不回放。
+ *
+ * 任何时刻**都不禁用选项**：错题本是按「最后一次作答」判的，第一遍答错的人必须能当场再点一次。
+ * 原来判完就把四个选项锁死，要重做只能刷新页面（2026-12-14 走完整流程时发现的）。
  */
 function paintQuiz(box, item, chosen, { replay = false } = {}) {
   for (const btn of box.querySelectorAll('.opt')) {
     const i = Number(btn.dataset.i);
     btn.classList.remove('right', 'wrong');
-    btn.disabled = !replay;
     if (i === item.answer) btn.classList.add('right');
     else if (i === chosen) btn.classList.add('wrong');
   }
@@ -304,11 +306,12 @@ function paintQuiz(box, item, chosen, { replay = false } = {}) {
       ? '<span class="ok">✓ 答对了</span>'
       : `<span class="err">✗ 答错了，正确答案是 ${OPTION_KEYS[item.answer] ?? item.answer + 1}</span>`;
   // 回放时把「可以重做」说出来：颜色标着的答案看起来很像已经定局，不说就没人会再点。
-  const tail = replay ? ' <span class="sub">（这是上次的作答，再点一次可以重做）</span>' : '';
+  const tail = chosen === item.answer ? '' : ' <span class="sub">（再点别的选项可以重做）</span>';
   verdict.innerHTML = `${head} ${esc(item.explain ?? '')}${tail}`;
 }
 
 async function answerQuiz(box, item, nodeId, chosen) {
+  // 只管住「同一次请求还没回来」，回来就放开：答错当场重做，不用刷新页面。
   if (box.dataset.locked) return;
   box.dataset.locked = '1';
   paintQuiz(box, item, chosen);
@@ -328,6 +331,8 @@ async function answerQuiz(box, item, nodeId, chosen) {
     box
       .querySelector('.quiz-verdict')
       .insertAdjacentHTML('beforeend', ` <span class="err">（这次作答没存上：${esc(err.message)}）</span>`);
+  } finally {
+    delete box.dataset.locked;
   }
 }
 
@@ -630,7 +635,7 @@ function renderInterview(iv) {
         )
         .join('');
 
-      return `<div class="qa iv-qa" data-doc-id="${d.docId}">
+      return `<div class="qa iv-qa" data-doc-id="${d.docId}" id="iv-${d.docId}">
         <div class="qa-head">
           <span class="badge">面试题 ${i + 1}</span>
           <span class="qa-q">${esc(d.title)}</span>
@@ -842,6 +847,43 @@ function bindLesson(node) {
     });
   }
 
+  /**
+   * 走完一圈之后，把「这个节点算学完了」这一步递到手上。
+   *
+   * 打分只决定它什么时候再出现，不改变地图上的状态。原先状态得自己滚回页面顶端去点，
+   * 走完整条流程的人根本不会那么干 —— 于是学了一整轮，地图上还是「没学过」。
+   */
+  const offerFinish = (n) => {
+    if (document.querySelector('#finish-node')) return;
+    if ($('#prog [data-status="done"]')?.getAttribute('aria-pressed') === 'true') return;
+    const btn = document.createElement('button');
+    btn.id = 'finish-node';
+    btn.type = 'button';
+    btn.className = 'btn btn-primary btn-sm spaced';
+    btn.textContent = '这个节点学完了，标记已学 →';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      const res = await fetch('/api/progress', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nodeId: n.id, status: 'done' }),
+      });
+      if (!res.ok) {
+        btn.disabled = false;
+        btn.textContent = '没标上，再点一次';
+        return;
+      }
+      $('#prog')
+        .querySelectorAll('button')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.status === 'done')));
+      const done = document.createElement('span');
+      done.className = 'due-line spaced';
+      done.textContent = '已标记「已学」—— 地图上这张卡会变成「已完成」。';
+      btn.replaceWith(done);
+    });
+    $('#grade-state').after(btn);
+  };
+
   const recapSave = $('#recap-save');
   if (recapSave) {
     recapSave.addEventListener('click', async () => {
@@ -873,6 +915,7 @@ function bindLesson(node) {
               card.dueAt ?? ''
             ).slice(0, 10)}（间隔 ${card.intervalDays ?? 0} 天）`
           : `打分失败：${card.error ?? r.status}`;
+        if (r.ok) offerFinish(node);
       });
     }
   }
