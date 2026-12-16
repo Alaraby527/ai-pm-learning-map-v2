@@ -7,6 +7,15 @@ import {
   INTERVIEW_META_NODES,
   SELF_TEST_DIM_LABELS as DIM_LABELS,
   SELF_TEST_LEVEL_LABELS as LEVEL_LABELS,
+  JOB_LABELS,
+  JOB_SUMMARIES,
+  AI_DIRECTION_LABELS,
+  AI_DIRECTION_SUMMARIES,
+  POSTURE_LABELS,
+  POSTURE_TEST,
+  CODE_DEPTH_LABELS,
+  CAP_LABELS,
+  CAP_LEVEL_LABELS,
 } from '/contracts.js';
 
 // URL 里的 view 必须先过白名单。之前直接拿 URL 原值去请求，`?view=bogus` 会让 /api/map 返回 400，
@@ -695,6 +704,142 @@ async function loadDeliverables() {
   }
 }
 
+
+/**
+ * 方向与路径（2026-12-16）：两套分类并列 —— 岗位（这份工作要什么）+ 方向（我做的那层要什么）。
+ * 第一次打开时这里是一张表；填过之后是一句话画像 + 排好的前十个节点。
+ * 缺口为 0 的节点不删、只在路径里标「可跳过」，因为「全图」还在，人随时能回去看。
+ */
+function profileForm(data) {
+  const { options = {} } = data;
+  const group = (field, legend, keys, labels, summaries, hint) =>
+    `<fieldset class="border-2 border-hair p-3">
+      <legend class="px-1 text-sm font-extrabold">${esc(legend)}</legend>
+      ${hint ? `<p class="mb-2 text-[11px] text-muted">${esc(hint)}</p>` : ''}
+      <div class="grid gap-2 sm:grid-cols-2">${keys
+        .map(
+          (k) => `<label class="flex cursor-pointer gap-2 border-2 border-ink bg-white p-2 hover:bg-paper-2">
+            <input class="mt-1 shrink-0" type="radio" name="${esc(field)}" value="${esc(k)}">
+            <span class="min-w-0">
+              <span class="block text-sm font-extrabold">${esc(labels[k] ?? k)}</span>
+              ${summaries && summaries[k] ? `<span class="mt-0.5 block text-[11px] text-ink-soft">${esc(summaries[k])}</span>` : ''}
+            </span>
+          </label>`,
+        )
+        .join('')}</div>
+    </fieldset>`;
+  return `<form id="pf-form" class="grid gap-3">
+    ${group('jobType', '① 岗位：你要拿的那份工作', options.jobTypes ?? [], JOB_LABELS, JOB_SUMMARIES)}
+    ${group('aiDirection', '② 方向：你要做的那层东西', options.aiDirections ?? [], AI_DIRECTION_LABELS, AI_DIRECTION_SUMMARIES)}
+    ${group('posture', '③ 认知根：拿掉 AI，你的产品还成立吗', options.postures ?? [], POSTURE_LABELS, null, POSTURE_TEST)}
+    <label class="flex flex-wrap items-center gap-2 border-2 border-hair p-3 text-sm">
+      <span class="font-extrabold">代码深</span>
+      <select class="border-2 border-ink bg-white px-2 py-1 text-sm" id="pf-codeDepth">
+        ${(options.codeDepths ?? []).map((c) => `<option value="${esc(c)}">${esc(CODE_DEPTH_LABELS[c] ?? c)}</option>`).join('')}
+      </select>
+    </label>
+    <div class="flex flex-wrap items-center gap-3">
+      <button class="border-2 border-ink bg-primary px-3 py-1.5 text-sm font-extrabold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" type="submit">存下来，排我的路径</button>
+      <span class="text-xs text-muted" id="pf-msg"></span>
+    </div>
+  </form>`;
+}
+
+async function loadProfile() {
+  const body = $('#profile-body');
+  const summary = $('#profile-summary');
+  const editBtn = $('#profile-edit');
+  if (!body) return;
+  let data;
+  try {
+    const res = await fetch('/api/profile');
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  } catch (err) {
+    summary.textContent = '读取失败';
+    body.innerHTML = `<p class="text-sm text-danger">${esc(err.message)}</p>`;
+    return;
+  }
+  const p = data.profile ?? {};
+  if (!p.jobType) {
+    summary.textContent = '还没填过。先答三题，路径才有依据。';
+    editBtn.hidden = true;
+    body.innerHTML = profileForm(data);
+    $('#pf-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const pick = (n) => form.querySelector(`input[name="${n}"]:checked`)?.value;
+      const payload = {
+        jobType: pick('jobType'),
+        aiDirection: pick('aiDirection'),
+        posture: pick('posture'),
+        codeDepth: $('#pf-codeDepth')?.value,
+      };
+      if (!payload.jobType || !payload.aiDirection || !payload.posture) {
+        $('#pf-msg').textContent = '三题都要选。';
+        return;
+      }
+      $('#pf-msg').textContent = '保存中…';
+      const res = await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        $('#pf-msg').textContent = out.error ?? `保存失败 HTTP ${res.status}`;
+        return;
+      }
+      await loadProfile();
+    });
+    return;
+  }
+
+  summary.textContent = `${JOB_LABELS[p.jobType] ?? p.jobType} · ${AI_DIRECTION_LABELS[p.aiDirection] ?? p.aiDirection} · ${String(POSTURE_LABELS[p.posture] ?? p.posture).split('：')[0]}`;
+  editBtn.hidden = false;
+  editBtn.onclick = () => {
+    editBtn.onclick = null;
+    editBtn.hidden = true;
+    body.innerHTML = profileForm(data);
+  };
+  const gaps = (data.gaps ?? []).filter((g) => g.gap > 0);
+  const gapLine = gaps.length
+    ? gaps
+        .map(
+          (g) =>
+            `<span class="border-2 border-ink bg-paper-2 px-1.5 py-0.5 text-[11px] font-bold">${esc(CAP_LABELS[g.cap] ?? g.cap)}：${esc(CAP_LEVEL_LABELS[g.have])} → 目标 ${g.need}</span>`,
+        )
+        .join('')
+    : '<span class="text-xs text-muted">六个能力项都够了 —— 路径只剩必修课。</span>';
+  const notTested = data.hasSelfTest
+    ? ''
+    : '<p class="mt-2 text-[11px] text-danger">还没做能力自测，现有水平一律按 0 级算。去 <a class="font-bold underline" href="/self-test.html">能力自测</a> 测一次，路径才有区分度。</p>';
+  body.innerHTML = `<div class="flex flex-wrap gap-1.5">${gapLine}</div>${notTested}<ol class="mt-3 grid gap-1.5" id="path-list"><li class="text-sm text-muted">正在按缺口排路径…</li></ol>`;
+  try {
+    const res = await fetch('/api/path');
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error ?? `HTTP ${res.status}`);
+    const list = out.path ?? [];
+    const next = list.filter((n) => !n.skip).slice(0, 10);
+    const skipped = list.filter((n) => n.skip).length;
+    summary.textContent += ` · 必修 ${list.length}，可跳过 ${skipped}`;
+    $('#path-list').innerHTML = next.length
+      ? next
+          .map(
+            (n, i) => `<li class="flex flex-wrap items-baseline gap-x-2 border-b border-hair py-1 text-sm">
+          <span class="w-6 shrink-0 text-right text-xs tabular-nums text-muted">${i + 1}</span>
+          <a class="font-extrabold underline" href="/node.html?id=${encodeURIComponent(n.nodeId)}">${esc(n.title)}</a>
+          <span class="text-[11px] text-muted">${esc(n.estMinutes)} 分</span>
+          <span class="min-w-0 flex-1 text-[11px] text-ink-soft">${esc(n.why)}</span>
+        </li>`,
+          )
+          .join('')
+      : '<li class="text-sm text-muted">按当前画像没有缺口，直接挑感兴趣的节点。</li>';
+  } catch (err) {
+    $('#path-list').innerHTML = `<li class="text-sm text-danger">${esc(err.message)}</li>`;
+  }
+}
+
 (async function main() {
   // 先绑事件再加载数据：这样即使首屏请求失败，视图切换、同步按钮、过时抽屉、重试都还是活的。
   bindEvents();
@@ -714,6 +859,7 @@ async function loadDeliverables() {
   await reloadWeeks();
   // 自测与交付物只读本地库，各自失败不拖垮别的块
   await loadSelfTest();
+  await loadProfile();
   await loadDeliverables();
   try {
     await loadDue();

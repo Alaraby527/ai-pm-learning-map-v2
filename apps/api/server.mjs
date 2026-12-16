@@ -7,10 +7,10 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  getMap, getNode, getStats, listResources, listCandidates, getCandidate, confirmCandidate, rejectCandidate, setProgress, getProgress, listSyncRuns, lastSyncRun, initDb, getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr, searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows, wikiTree, getUpstreamCheck, recordQuizAttempt, listWrongQuiz, recordQuestionAttempt, listWrongAnswers, getSettings, saveSettings, getJudgeConfig, recordJudgeRun, lastJudgeRun, getInterviewQa, recordInterviewAttempt, lastInterviewAttempt, listWrongInterview, saveSelfTest, lastSelfTest
+  getMap, getNode, getStats, listResources, listCandidates, getCandidate, confirmCandidate, rejectCandidate, setProgress, getProgress, listSyncRuns, lastSyncRun, initDb, getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr, searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows, wikiTree, getUpstreamCheck, recordQuizAttempt, listWrongQuiz, recordQuestionAttempt, listWrongAnswers, getSettings, saveSettings, getJudgeConfig, recordJudgeRun, lastJudgeRun, getInterviewQa, recordInterviewAttempt, lastInterviewAttempt, listWrongInterview, saveSelfTest, lastSelfTest, getProfile, saveProfile, capsForUser
 } from './db.mjs';
 import { SELF_TEST_QUESTIONS } from './seed/self-test.mjs';
-import { buildPlan, buildWeeks } from './plan.mjs';
+import { buildPlan, buildWeeks, buildCustomPath } from './plan.mjs';
 import { makeClient } from './github.mjs';
 import { runMetadataSync, runDiscovery, needsSync, LOW_SCORE } from './sync.mjs';
 import { checkUpstream, checkIsFresh, pullMissing, linkNodes, freshnessSummary } from './wiki.mjs';
@@ -28,6 +28,13 @@ import {
   SELF_TEST_PER_DIM,
   SELF_TEST_MAX_SCORE,
   SELF_TEST_THRESHOLDS,
+  JOB_TYPES,
+  AI_DIRECTIONS,
+  POSTURES,
+  CODE_DEPTHS,
+  effectiveTargets,
+  directionGaps,
+  validateProfilePayload,
   selfTestLevel,
   selfTestStart,
 } from '../../packages/contracts/index.mjs';
@@ -58,6 +65,28 @@ function pickView(searchParams) {
  * 起点建议是**算出来的**，不是写死的：取最弱且对得上地图层的那一维，
  * 再按计划顺序取该层里第一个还没学的节点。两步都复用现有代码，不另立一套顺序。
  */
+function profilePayload(db) {
+  const profile = getProfile(db);
+  const { caps, hasSelfTest, testedAt } = capsForUser(db);
+  const targets = profile.jobType && profile.aiDirection
+    ? effectiveTargets(profile.jobType, profile.aiDirection)
+    : null;
+  return {
+    profile,
+    caps,
+    hasSelfTest,
+    testedAt: testedAt ?? null,
+    targets,
+    gaps: targets ? directionGaps(profile.jobType, profile.aiDirection, caps) : [],
+    options: {
+      jobTypes: JOB_TYPES,
+      aiDirections: AI_DIRECTIONS,
+      postures: POSTURES,
+      codeDepths: CODE_DEPTHS,
+    },
+  };
+}
+
 function selfTestPayload(db) {
   const questions = SELF_TEST_QUESTIONS.map((q) => ({ id: q.id, dim: q.dim, q: q.q, options: q.options }));
   let last = null;
@@ -492,6 +521,38 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         return json(res, 500, { error: err.message });
       }
       return json(res, 200, { ok: true, ...selfTestPayload(db) });
+    }
+
+    // 画像：岗位 × 方向 × 认知根 × 代码深。GET 给出选项与推导出的目标，POST 存一行。
+    if (pathname === '/api/profile' && req.method === 'GET') {
+      return json(res, 200, profilePayload(db));
+    }
+
+    if (pathname === '/api/profile' && req.method === 'POST') {
+      const body = await readBody(req);
+      const problems = validateProfilePayload(body);
+      if (problems.length) return json(res, 400, { error: problems.join('; ') });
+      try {
+        saveProfile(db, body);
+      } catch (err) {
+        return json(res, 500, { error: err.message });
+      }
+      return json(res, 200, { ok: true, ...profilePayload(db) });
+    }
+
+    // 定制路径：同一张依赖图换优先序，按「岗位 × 方向目标 − 现有能力」的缺口打分。
+    if (pathname === '/api/path' && req.method === 'GET') {
+      const prof = getProfile(db);
+      if (!prof.jobType || !prof.aiDirection) {
+        return json(res, 200, { profile: prof, needProfile: true, gaps: [], path: [] });
+      }
+      const { caps, hasSelfTest } = capsForUser(db);
+      try {
+        const built = buildCustomPath(db, { jobType: prof.jobType, aiDirection: prof.aiDirection, caps });
+        return json(res, 200, { profile: prof, caps, hasSelfTest, ...built });
+      } catch (err) {
+        return json(res, 500, { error: err.message });
+      }
     }
 
     if (pathname === '/api/resources' && req.method === 'GET') {

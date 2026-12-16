@@ -70,6 +70,16 @@
 </section>
 
 <main class="mx-auto max-w-5xl px-6 pb-16">
+
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="profile-block">
+    <div class="flex flex-wrap items-baseline gap-x-3">
+      <h2 class="text-base font-extrabold">你的路径</h2>
+      <p class="text-xs text-muted" id="profile-summary">正在读取你的方向…</p>
+      <button class="ml-auto border-2 border-ink bg-white px-2 py-1 text-xs font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="profile-edit" hidden>改方向</button>
+    </div>
+    <div class="mt-3" id="profile-body"></div>
+  </section>
+
   <div class="mt-5 flex flex-wrap items-center gap-3">
     <!-- 分段控件：靠 aria-pressed 换皮，不需要额外的 JS。
          按钮文字必须带上「覆盖到第几层」—— 三档是**范围互斥**的，外加一个「全图」把三者合起来。

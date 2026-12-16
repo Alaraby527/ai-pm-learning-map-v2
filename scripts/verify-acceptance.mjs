@@ -587,6 +587,7 @@ await layer('provenance', layerProvenance);
 await layer('views', layerViews);
 await layer('quiz', layerQuiz);
 await layer('selftest', layerSelfTest);
+await layer('direction', layerDirection);
 await layer('answer', layerAnswer);
 await layer('candidates', layerCandidates);
 await layer('judge', layerJudge);
@@ -1494,4 +1495,38 @@ async function layerWikiNav() {
   check('nav', '浏览器里真的把本文大纲画出来了（不只是接了线）', tocLinks >= 8, dom ? `${tocLinks} 个大纲条目` : '没有可用的浏览器');
   const thirdColOn = dom ? /wiki-main[^"]*has-toc/.test(dom) : false;
   check('nav', '有大纲时正文让出第三栏', thirdColOn, thirdColOn ? '已切到三栏' : '没有切到三栏');
+}
+
+// ── 岗位 × 方向（2026-12-16）───────────────────────────────────────
+async function layerDirection() {
+  // 一、两套分类都必须活者：岗位 4、方向 6、认知根 3、代码深 4。
+  const prof = await get('/api/profile');
+  check('direction', 'GET /api/profile 200', prof.status === 200);
+  const opt = prof.body?.options ?? {};
+  check('direction', '岗位分类四类', (opt.jobTypes ?? []).length === 4, JSON.stringify(opt.jobTypes));
+  check('direction', '方向分类六类', (opt.aiDirections ?? []).length === 6, JSON.stringify(opt.aiDirections));
+  check('direction', '认知根三档（含不确定）', (opt.postures ?? []).includes('unsure'));
+  check('direction', '代码深四档 l0-l3', JSON.stringify(opt.codeDepths) === JSON.stringify(['l0', 'l1', 'l2', 'l3']));
+
+  // 二、不合法的画像必须 400：越界的值静默落库，页面会把它当合法值读回来。
+  const bad = await post('/api/profile', { jobType: 'bogus', aiDirection: 'app', posture: 'unsure', codeDepth: 'l0' });
+  check('direction', '非法岗位返回 400', bad.status === 400);
+
+  // 三、存一个画像，路径马上有依据。
+  const saved = await post('/api/profile', { jobType: 'app', aiDirection: 'agent', posture: 'ai-native', codeDepth: 'l1' });
+  check('direction', 'POST /api/profile 保存成功', saved.status === 200);
+  const path = await get('/api/path');
+  check('direction', 'GET /api/path 200', path.status === 200);
+  const list = path.body?.path ?? [];
+  check('direction', '路径非空且每个节点带 why', list.length > 0 && list.every((n) => typeof n.why === 'string' && n.why.length > 0));
+  const skips = list.filter((n) => n.skip);
+  check('direction', '要跳过的节点必须写清理由', skips.every((n) => (n.skipReason ?? '').length > 0), `${skips.length} 个`);
+
+  // 四、页面：首页第一个就是「你的路径」块，填过之后是一句话画像 + 排好的节点，
+  // 而不是还停在表单上。
+  const dom = (await browserDom('/', { ready: /id="path-list"/ })) ?? '';
+  check('direction', '首页有「你的路径」块', dom.includes('id="profile-block"'));
+  check('direction', '画像一句话显示岗位与方向', dom.includes('AI 应用 PM') && dom.includes('Agent'));
+  check('direction', '路径列表真的画出来了', /id="path-list"[\s\S]{0,600}node\.html\?id=/.test(dom));
+  check('direction', '填过后不再摆出表单', !dom.includes('id="pf-form"'));
 }

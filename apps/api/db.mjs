@@ -9,6 +9,7 @@ import { LAYERS } from './seed/layers.mjs';
 import { NODES, DEPS } from './seed/nodes.mjs';
 import { RESOURCES, NODE_RESOURCES, VERIFIED_AT } from './seed/resources.mjs';
 import { loadLessons } from './seed/lessons.mjs';
+import { NODE_CAPS } from './seed/direction.mjs';
 import {
   isStale,
   viewRange,
@@ -19,6 +20,11 @@ import {
   INTERVIEW_SECTION,
   SELF_TEST_DIMENSIONS,
   selfTestLevel,
+  JOB_TYPES,
+  AI_DIRECTIONS,
+  POSTURES,
+  CODE_DEPTHS,
+  capsFromSelfTest,
 } from '../../packages/contracts/index.mjs';
 
 const SCHEMA = `
@@ -330,6 +336,22 @@ export function migrate(db) {
   addColumnIfMissing(db, 'node_questions', 'answer_line', "TEXT NOT NULL DEFAULT ''");
   db.exec('CREATE INDEX IF NOT EXISTS idx_quiz_attempt ON quiz_attempt(node_id, ordinal)');
 
+  // 方向画像与节点权属（2026-12-16）。类目与刻度在 contracts 里，这里只存用户填的那一行与收到的权。
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS direction_profile (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS node_capabilities (
+      node_id TEXT NOT NULL,
+      cap TEXT NOT NULL,
+      weight INTEGER NOT NULL CHECK (weight >= 1 AND weight <= 3),
+      PRIMARY KEY (node_id, cap)
+    );
+    CREATE INDEX IF NOT EXISTS idx_node_caps_cap ON node_capabilities(cap);
+  `);
+
   // 候选池：先补两列，再收敛成「一个仓库一行」。
   //
   // 顺序不能反：`CREATE UNIQUE INDEX` 在还有重复行时会直接抛错，所以必须先 dedupe。
@@ -430,6 +452,7 @@ export function initDb(file, opts = {}) {
   const db = openDb(file);
   migrate(db);
   seed(db, opts);
+  seedNodeCapabilities(db);
   return db;
 }
 
@@ -1809,4 +1832,79 @@ export function deliverableByNode(db) {
     if (text) out.set(r.node_id, text);
   }
   return out;
+}
+
+/**
+ * 节点权属装载。幂等：先清空再重写 —— 权属是编辑决策，不是用户数据，
+ * 每次启动都以上面的 NODE_CAPS 为准（改权重不该被 if not exists 蒙到下一次）。
+ */
+export function seedNodeCapabilities(db) {
+  db.exec('BEGIN');
+  try {
+    db.exec('DELETE FROM node_capabilities');
+    const ins = db.prepare('INSERT INTO node_capabilities (node_id, cap, weight) VALUES (?,?,?)');
+    for (const [nodeId, rows] of Object.entries(NODE_CAPS)) {
+      for (const [cap, weight] of rows) ins.run(nodeId, cap, weight);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+/** 节点 → [[cap, weight]]。计划排序与地图标注都要它。 */
+export function nodeCapsMap(db) {
+  const rows = db.prepare('SELECT node_id, cap, weight FROM node_capabilities').all();
+  const out = new Map();
+  for (const r of rows) {
+    if (!out.has(r.node_id)) out.set(r.node_id, []);
+    out.get(r.node_id).push([r.cap, r.weight]);
+  }
+  return out;
+}
+
+export function getProfile(db) {
+  const rows = db.prepare('SELECT key, value, updated_at FROM direction_profile').all();
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  const value = (k) => byKey.get(k)?.value ?? null;
+  return {
+    jobType: value('jobType'),
+    aiDirection: value('aiDirection'),
+    posture: value('posture'),
+    codeDepth: value('codeDepth'),
+    updatedAt: byKey.get('jobType')?.updated_at ?? null,
+  };
+}
+
+export function saveProfile(db, payload, { now = new Date() } = {}) {
+  const errors = [];
+  if (!JOB_TYPES.includes(payload?.jobType)) errors.push('jobType');
+  if (!AI_DIRECTIONS.includes(payload?.aiDirection)) errors.push('aiDirection');
+  if (!POSTURES.includes(payload?.posture)) errors.push('posture');
+  if (!CODE_DEPTHS.includes(payload?.codeDepth)) errors.push('codeDepth');
+  if (errors.length) throw new Error(`画像不合法：${errors.join(',')}`);
+  const at = now.toISOString();
+  const up = db.prepare(
+    'INSERT INTO direction_profile (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+  );
+  db.exec('BEGIN');
+  try {
+    up.run('jobType', payload.jobType, at);
+    up.run('aiDirection', payload.aiDirection, at);
+    up.run('posture', payload.posture, at);
+    up.run('codeDepth', payload.codeDepth, at);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return getProfile(db);
+}
+
+/** 现有能力级（0–3）。自测没做过就是全 0 —— 那是真实状态，不要假装有分。 */
+export function capsForUser(db) {
+  const last = lastSelfTest(db);
+  if (!last) return { caps: capsFromSelfTest([]), hasSelfTest: false };
+  return { caps: capsFromSelfTest(last.dims), hasSelfTest: true, testedAt: last.at };
 }

@@ -170,3 +170,14 @@
   - 计划与周表的每个节点带 `deliverable`（搬运 `node_lessons.task_json` 的 `task.deliverable || task.goal`）：**空串允许、缺字段契约判错**；两处逐字一致由验收盯
   - 地图四档色阶：`.node.hot-3`（命中 ≥5）/`hot-2`（3–4）/`hot-1`（1–2）/无（0）；元节点（`INTERVIEW_META_NODES`）不上色；判定统一走 `apps/web/index.js` 的 `hotLevel()`；图例写在 `index.html` 的 `#hot-legent`
   - 发现任务的候选必须带 `description` 与 `topics` 落库（`apps/api/sync.mjs` 的 `insertCandidate` 之前漏了这两个字段，旧行靠 `scripts/refresh-candidates.mjs --write` 补一次）
+
+- **方向是两套分类并列，不是一套**（2026-12-16 用户拍板，原话：「就是按照两种分类，一个是岗位，一个是方向」）：
+  - **岗位**（`JOB_TYPES`，4 个）：`app` AI 应用 PM / `model-lab` 大模型厂商 PM / `platform` AI 平台 PM / `vertical` 行业（垂直）AI PM —— 取自站内《AI 产品经理的岗位类型盘点》（2026-07 各公司官网在招岗位核实）
+  - **方向**（`AI_DIRECTIONS`，6 个）：`model` 模型层 / `app` 应用层 / `agent` Agent / `aigc` AIGC / `multimodal` 多模态 / `industry` AI + 行业
+  - 两轴**都要**：岗位决定这份工作要什么（`JOB_CAP_TARGETS`），方向在它之上加成（`AI_DIRECTION_DELTAS`），最终目标 = 两者相加夹在 0–3（`effectiveTargets()`）。只留一套，路径就会退化成「所有人都一样的清单」
+  - 六个能力项固定为 `tech / product / eval / business / ethics / domain`，**不得增删改名**；`domain` 当前没有自测题，`capsFromSelfTest()` 恒给 0，页面必须如实说「没测」，不许假装有分
+  - `posture`（认知根：`ai-native` / `ai-plus` / `unsure`）与 `codeDepth`（`l0`–`l3`）只是画像字段，**不参与路径计算**；`unsure` 是合法答案，不是缺失
+  - 节点权属只在 `apps/api/seed/direction.mjs` 的 `NODE_CAPS`：48 个节点一个不许漏（漏了就等于它永远不进缺口的账），权重只取 1–3；改这张表由 `tests/direction.test.mjs` 与验收 `layerDirection()` 双重对账
+  - 定制路径是**给同一张依赖图换优先序**，不是另排一张表：`buildCustomPath()` 里依赖永远排在最前（父节点没学完，子节点分再高也不能提前），缺口为 0 的节点**只标 `skip`，不删**（全图还在，人随时能回去）；六项缺口全为 0 时退回普通必修顺序，不要把所有节点都标成「可跳过」
+  - 画像存取走 `direction_profile(key,value,updated_at)` 一行一个 key；不合法一律 400，**不许**把越界值静默落库（页面会把它当合法值读回来）
+  - 首页 `#profile-block` 是第一个区块：没填过时是三题表单（岗位 / 方向 / 认知根 + 代码深），填过后是一句话画像 + 前十个节点 + 每条为什么排在这

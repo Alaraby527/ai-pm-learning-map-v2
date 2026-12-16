@@ -570,3 +570,168 @@ export function validateSelfTestPayload(payload) {
   }
   return errors;
 }
+
+
+// ── 两套分类：岗位 × 方向（2026-12-16 用户拍板）──────────────────
+// 「一个是岗位，一个是方向」。两者**并列**，拼成一个人的目标画像：
+// `岗位` 决定这份工作要什么（来自站内《AI 产品经理的岗位类型盘点》），
+// `方向` 决定他做的那层东西额外要什么（模型层 / 应用层 / Agent / AIGC / 多模态 / 行业）。
+export const JOB_TYPES = Object.freeze(['app', 'model-lab', 'platform', 'vertical']);
+
+export const JOB_LABELS = Object.freeze({
+  app: 'AI 应用 PM',
+  'model-lab': '大模型厂商 PM',
+  platform: 'AI 平台 PM',
+  vertical: '行业（垂直）AI PM',
+});
+
+export const JOB_SUMMARIES = Object.freeze({
+  app: '在模型之上做终端用户能用的产品：AI 搜索、AI 编程助手，或嵌进电商、客服、车机的 AI 功能。',
+  'model-lab': '离模型最近：定义训练与评估的产品优先级、数据策略、API 与消费端模型产品。',
+  platform: '服务对象是开发者和企业：模型托管、微调平台、Agent 框架、评估工具链与定价打包。',
+  vertical: '把 AI 和行业知识、工作流、合规绑死：法律、医疗、教育、金融、客服。',
+});
+
+export const JOB_DIFFICULTY = Object.freeze({ app: 'medium', 'model-lab': 'hard', platform: 'hard', vertical: 'hard' });
+
+export const JOB_DIFFICULTY_LABELS = Object.freeze({ medium: '中等，转型最友好', hard: '最高，需复合背景' });
+
+export const AI_DIRECTIONS = Object.freeze(['model', 'app', 'agent', 'aigc', 'multimodal', 'industry']);
+
+export const AI_DIRECTION_LABELS = Object.freeze({
+  model: '模型层',
+  app: '应用层',
+  agent: 'Agent',
+  aigc: 'AIGC',
+  multimodal: '多模态',
+  industry: 'AI + 行业',
+});
+
+export const AI_DIRECTION_SUMMARIES = Object.freeze({
+  model: '在预训练 / 后训练 / 推理这一层做判断：选型、SFT 与 RLHF 的产品口径、成本与延迟。',
+  app: '把模型包成用户能用的功能：搜索、写作、Copilot、问答，重交互与留存。',
+  agent: '让模型自己规划、调工具、多轮跑完一件事：状态机、工具契约、失败兜底。',
+  aigc: '让模型产出内容：文生图、视频、音频、文案，重审美一致性与版权。',
+  multimodal: '让模型同时看 / 听 / 说：视觉问答、语音交互、跨模态检索。',
+  industry: '把 AI 钉进某个行业的真实流程：专业术语、合规红线、人机分工。',
+});
+
+export const CAPABILITIES = Object.freeze(['tech', 'product', 'eval', 'business', 'ethics', 'domain']);
+
+export const CAP_LABELS = Object.freeze({
+  tech: '技术认知',
+  product: '产品基本功',
+  eval: '数据与评估',
+  business: '商业判断',
+  ethics: '伦理与合规',
+  domain: '行业与工作流',
+});
+
+export const CAP_LEVEL_LABELS = Object.freeze(['没接触', '及格线', '优秀线', '能带人做']);
+
+/** 岗位 → 能力目标级（0–3），来自岗位类型盘点的「能力侧重」。 */
+export const JOB_CAP_TARGETS = Object.freeze({
+  app: Object.freeze({ tech: 1, product: 3, eval: 2, business: 2, ethics: 1, domain: 0 }),
+  'model-lab': Object.freeze({ tech: 3, product: 2, eval: 3, business: 1, ethics: 2, domain: 0 }),
+  platform: Object.freeze({ tech: 3, product: 2, eval: 2, business: 3, ethics: 1, domain: 0 }),
+  vertical: Object.freeze({ tech: 1, product: 2, eval: 2, business: 2, ethics: 3, domain: 3 }),
+});
+
+/** 方向 → 在岗位目标上再加几级（可正可负，最终夹在 0–3）。 */
+export const AI_DIRECTION_DELTAS = Object.freeze({
+  model: Object.freeze({ tech: 1, eval: 1 }),
+  app: Object.freeze({ product: 1, eval: 1 }),
+  agent: Object.freeze({ tech: 1, eval: 1 }),
+  aigc: Object.freeze({ product: 1, ethics: 1 }),
+  multimodal: Object.freeze({ tech: 1, product: 1 }),
+  industry: Object.freeze({ domain: 2, ethics: 1 }),
+});
+
+/** 岗位目标 + 方向加成，夹在 0–3。 */
+export function effectiveTargets(jobType, aiDirection) {
+  const base = JOB_CAP_TARGETS[jobType];
+  if (!base) return null;
+  const delta = AI_DIRECTION_DELTAS[aiDirection] ?? {};
+  return Object.fromEntries(
+    CAPABILITIES.map((cap) => [cap, Math.max(0, Math.min(3, (base[cap] ?? 0) + (delta[cap] ?? 0)))])
+  );
+}
+
+/** 认知根：拿掉 AI，产品塌不塌。`unsure` 不参与任何计算。 */
+export const POSTURES = Object.freeze(['ai-native', 'ai-plus', 'unsure']);
+
+export const POSTURE_LABELS = Object.freeze({
+  'ai-native': 'AI Native：拿掉 AI，产品就换成另一类东西',
+  'ai-plus': '+AI：拿掉 AI，主流程照样跑，只少一层增益',
+  unsure: '还不确定',
+});
+
+export const POSTURE_TEST = '问自己一句：把 AI 拿掉，这个产品还成立吗？塌了是 AI Native，只是变差一点是 +AI。';
+
+export const CODE_DEPTHS = Object.freeze(['l0', 'l1', 'l2', 'l3']);
+
+export const CODE_DEPTH_LABELS = Object.freeze({
+  l0: 'L0 会说：会用低代码搭 Demo，讲得清 Prompt 与失败兜底',
+  l1: 'L1 读得懂：能读接口契约、错误码、评测集与 Badcase 表',
+  l2: 'L2 搭得通：能搭通工具调用 + 权限 + 状态机',
+  l3: 'L3 能共审：能参与训练 / 推理 / 评估链路的技术评审',
+});
+
+/** 自测五维 → 能力项（`data` 就是 `eval` 的旧名字）。`domain` 没有题目，恒为 0。 */
+export const SELF_TEST_DIM_TO_CAP = Object.freeze({
+  tech: 'tech',
+  product: 'product',
+  data: 'eval',
+  business: 'business',
+  ethics: 'ethics',
+});
+
+export function capsFromSelfTest(dims) {
+  const caps = Object.fromEntries(CAPABILITIES.map((c) => [c, 0]));
+  for (const row of dims ?? []) {
+    const cap = SELF_TEST_DIM_TO_CAP[row?.dim];
+    if (!cap) continue;
+    caps[cap] = Math.max(0, Math.min(3, Math.round(Number(row.score ?? 0) / 100 * 3)));
+  }
+  return caps;
+}
+
+/** 缺口 = 目标 − 现有（负数按 0）。带一句给人看的 why。 */
+export function directionGaps(jobType, aiDirection, caps) {
+  const target = effectiveTargets(jobType, aiDirection);
+  if (!target) return [];
+  return CAPABILITIES.map((cap) => {
+    const have = Math.max(0, Math.min(3, Number(caps?.[cap] ?? 0)));
+    const need = target[cap] ?? 0;
+    const gap = Math.max(0, need - have);
+    return {
+      cap,
+      label: CAP_LABELS[cap],
+      have,
+      need,
+      gap,
+      why: gap > 0 ? `${CAP_LABELS[cap]}要到 ${need} 级，你现在 ${have} 级` : `${CAP_LABELS[cap]}已够用`,
+    };
+  });
+}
+
+export function validateProfilePayload(payload) {
+  const errors = [];
+  if (!JOB_TYPES.includes(payload?.jobType)) errors.push(`jobType 非法：${payload?.jobType}`);
+  if (!AI_DIRECTIONS.includes(payload?.aiDirection)) errors.push(`aiDirection 非法：${payload?.aiDirection}`);
+  if (!POSTURES.includes(payload?.posture)) errors.push(`posture 非法：${payload?.posture}`);
+  if (!CODE_DEPTHS.includes(payload?.codeDepth)) errors.push(`codeDepth 非法：${payload?.codeDepth}`);
+  return errors;
+}
+
+export function validatePathPayload(payload) {
+  const errors = [];
+  if (!Array.isArray(payload?.path)) return ['path 必须是数组'];
+  for (const [i, n] of payload.path.entries()) {
+    if (typeof n?.nodeId !== 'string' || !n.nodeId) errors.push(`第 ${i + 1} 个节点没有 id`);
+    if (typeof n?.title !== 'string' || !n.title) errors.push(`第 ${i + 1} 个节点没有标题`);
+    if (typeof n?.why !== 'string' || !n.why) errors.push(`第 ${i + 1} 个节点没有 why`);
+    if (typeof n?.skip !== 'boolean') errors.push(`第 ${i + 1} 个节点没有 skip 标记`);
+  }
+  return errors;
+}

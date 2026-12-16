@@ -2,9 +2,9 @@
  * 学习计划生成器。
  * 顺序依据是「依赖」而不是「层级」——层告诉你大概在哪，依赖告诉你现在能学什么。
  */
-import { capacityMinutes, viewRange, VIEW_DEFAULT } from '../../packages/contracts/index.mjs';
+import { capacityMinutes, viewRange, VIEW_DEFAULT, directionGaps, CAP_LABELS } from '../../packages/contracts/index.mjs';
 // 只读一个派生量（节点被几道真题点到），**不参与排序** —— 顺序仍由依赖决定。
-import { interviewHits, deliverableByNode } from './db.mjs';
+import { interviewHits, deliverableByNode, nodeCapsMap } from './db.mjs';
 
 /** Kahn 拓扑排序，同层内按时长从长到短（先啃硬骨头），再按 id 保证确定性。 */
 export function topoSort(nodes, edges, { layerOrdinal = new Map() } = {}) {
@@ -350,4 +350,86 @@ export function buildWeeks(
     generatedAt: now.toISOString(),
     weeks,
   };
+}
+
+/**
+ * 定制路径（2026-12-16）：不是另排一张表，而是**给同一张依赖图换一个优先序**。
+ *
+ * 分数 = 节点挂着的最重「缺口 × 权」项。依赖仍排在最前：父节点没学完，
+ * 子节点分再高也不能提前 —— 否则路径会叫人先学 RAG 再学 Embedding。
+ * 缺口为 0 的节点不删，只标 `skip`（可跳过），这样「全图」还在，只是前面不再堆它。
+ */
+export function buildCustomPath(db, { jobType, aiDirection, caps } = {}) {
+  const gaps = directionGaps(jobType, aiDirection, caps ?? {});
+  const gapByCap = new Map(gaps.map((g) => [g.cap, g]));
+  const anyGap = gaps.some((g) => g.gap > 0);
+
+  const nodes = db
+    .prepare(
+      `SELECT n.id, n.layer_id, n.title, n.est_minutes
+       FROM nodes n JOIN layers l ON l.id = n.layer_id
+       WHERE n.depth = 'core'`
+    )
+    .all();
+  const layerOrdinal = new Map(db.prepare('SELECT id, ordinal FROM layers').all().map((l) => [l.id, l.ordinal]));
+  const capsMap = nodeCapsMap(db);
+
+  const scored = nodes.map((n) => {
+    const rows = (capsMap.get(n.id) ?? []).map(([cap, weight]) => {
+      const g = gapByCap.get(cap);
+      const have = g?.have ?? 0;
+      const need = g?.need ?? 0;
+      const gap = g?.gap ?? 0;
+      return { cap, label: CAP_LABELS[cap], weight, have, need, gap, score: weight * gap };
+    });
+    rows.sort((a, b) => b.score - a.score || a.cap.localeCompare?.(b.cap));
+    const top = rows.find((r) => r.score > 0) ?? null;
+    const score = top ? top.score : 0;
+    const skip = anyGap && rows.length > 0 && rows.every((r) => r.gap === 0);
+    let why = '基础必修，不挂单项能力目标';
+    if (top) why = `补「${top.label}」：你现在 ${top.have} 级，目标 ${top.need} 级（权重 ${top.weight}）`;
+    else if (skip) why = `${rows.map((r) => `「${r.label}」`).join('')}已够用，可以跳过`;
+    return {
+      nodeId: n.id,
+      layerId: n.layer_id,
+      title: n.title,
+      estMinutes: n.est_minutes,
+      score,
+      why,
+      skip,
+      skipReason: skip ? `${rows.map((r) => `「${r.label}」`).join('')}已够用` : '',
+      caps: rows.map((r) => r.cap),
+    };
+  });
+
+  // 依赖优先的 Kahn：就绪池里取分数最高者，同分退回「层序 → 时长 → id」保证确定性。
+  const ids = new Set(scored.map((s) => s.nodeId));
+  const byId = new Map(scored.map((s) => [s.nodeId, s]));
+  const edges = db.prepare('SELECT prev_id, next_id FROM node_deps').all();
+  const indeg = new Map([...ids].map((id) => [id, 0]));
+  const adj = new Map([...ids].map((id) => [id, []]));
+  for (const { prev_id, next_id } of edges) {
+    if (!ids.has(prev_id) || !ids.has(next_id)) continue;
+    adj.get(prev_id).push(next_id);
+    indeg.set(next_id, indeg.get(next_id) + 1);
+  }
+  const cmp = (a, b) =>
+    b.score - a.score ||
+    (layerOrdinal.get(a.layerId) ?? 99) - (layerOrdinal.get(b.layerId) ?? 99) ||
+    b.estMinutes - a.estMinutes ||
+    (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
+
+  const ready = scored.filter((s) => indeg.get(s.nodeId) === 0).sort(cmp);
+  const out = [];
+  while (ready.length) {
+    const n = ready.shift();
+    out.push(n);
+    for (const next of adj.get(n.nodeId)) {
+      indeg.set(next, indeg.get(next) - 1);
+      if (indeg.get(next) === 0) ready.push(byId.get(next));
+    }
+    ready.sort(cmp);
+  }
+  if (out.length !== scored.length) throw new Error('依赖图存在环，定制路径无法排序');
+  return { gaps: gaps, path: out };
 }
