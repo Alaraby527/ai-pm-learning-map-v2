@@ -732,6 +732,11 @@ function profileForm(data) {
     ${group('jobType', '① 岗位：你要拿的那份工作', options.jobTypes ?? [], JOB_LABELS, JOB_SUMMARIES)}
     ${group('aiDirection', '② 方向：你要做的那层东西', options.aiDirections ?? [], AI_DIRECTION_LABELS, AI_DIRECTION_SUMMARIES)}
     ${group('posture', '③ 认知根：拿掉 AI，你的产品还成立吗', options.postures ?? [], POSTURE_LABELS, null, POSTURE_TEST)}
+    <div class="flex flex-wrap items-center gap-2 border-2 border-dashed border-hair p-2">
+      <button type="button" id="pf-infer" class="border-2 border-ink bg-paper-2 px-3 py-1 text-xs font-extrabold hover:bg-paper">不知道选哪个？按我的情况推一个</button>
+      <button type="button" id="pf-default" class="text-xs font-bold underline">先按默认存下来，之后再说</button>
+      <span class="text-[11px] text-muted" id="pf-infer-msg">推的不是判定，只是预勾选；你随时能改。</span>
+    </div>
     <label class="flex flex-wrap items-center gap-2 border-2 border-hair p-3 text-sm">
       <span class="font-extrabold">代码深</span>
       <select class="border-2 border-ink bg-white px-2 py-1 text-sm" id="pf-codeDepth">
@@ -765,6 +770,42 @@ async function loadProfile() {
     summary.textContent = '还没填过。先答三题，路径才有依据。';
     editBtn.hidden = true;
     body.innerHTML = profileForm(data);
+    // 两个出口：先推一个（预勾选，仍要人点提交），或干脆先按默认存下来。
+    // 推出来的不记成「他选的」—— 「推的」必须能被一眼认出是推的。
+    $('#pf-infer').onclick = async () => {
+      const msg = $('#pf-infer-msg');
+      msg.textContent = '正在推…';
+      const res = await fetch('/api/profile/infer', { method: 'POST' });
+      const out = await res.json();
+      if (!res.ok) {
+        msg.textContent = out.error ?? `推不出来 HTTP ${res.status}`;
+        return;
+      }
+      const form = $('#pf-form');
+      const pickRadio = (name, value) => {
+        const el = form.querySelector(`input[name="${name}"][value="${value}"]`);
+        if (el) el.checked = true;
+      };
+      pickRadio('jobType', out.jobType);
+      pickRadio('aiDirection', out.aiDirection);
+      if (out.basis === 'default') pickRadio('posture', 'unsure');
+      msg.textContent = out.reason;
+      msg.className = 'text-[11px] text-ink-soft';
+    };
+    $('#pf-default').onclick = async () => {
+      $('#pf-msg').textContent = '保存中…';
+      const res = await fetch('/api/profile', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jobType: 'app', aiDirection: 'app', posture: 'unsure', codeDepth: 'l1', source: 'inferred' }),
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        $('#pf-msg').textContent = out.error ?? `保存失败 HTTP ${res.status}`;
+        return;
+      }
+      await loadProfile();
+    };
     $('#pf-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.currentTarget;
@@ -779,6 +820,7 @@ async function loadProfile() {
         $('#pf-msg').textContent = '三题都要选。';
         return;
       }
+      payload.source = 'chosen';
       $('#pf-msg').textContent = '保存中…';
       const res = await fetch('/api/profile', {
         method: 'POST',
@@ -795,7 +837,8 @@ async function loadProfile() {
     return;
   }
 
-  summary.textContent = `${JOB_LABELS[p.jobType] ?? p.jobType} · ${AI_DIRECTION_LABELS[p.aiDirection] ?? p.aiDirection} · ${String(POSTURE_LABELS[p.posture] ?? p.posture).split('：')[0]}`;
+  const inferred = p.source === 'inferred' ? '（推测，随时可改）' : '';
+  summary.textContent = `${JOB_LABELS[p.jobType] ?? p.jobType} · ${AI_DIRECTION_LABELS[p.aiDirection] ?? p.aiDirection} · ${String(POSTURE_LABELS[p.posture] ?? p.posture).split('：')[0]}${inferred}`;
   editBtn.hidden = false;
   editBtn.onclick = () => {
     editBtn.onclick = null;

@@ -15,6 +15,8 @@ import { NODE_CAPS } from '../apps/api/seed/direction.mjs';
 import { NODES, DEPS } from '../apps/api/seed/nodes.mjs';
 import {
   CAPABILITIES,
+  inferDirection,
+  PROFILE_SOURCES,
   JOB_TYPES,
   AI_DIRECTIONS,
   POSTURES,
@@ -146,4 +148,60 @@ test('画像：POST 后 /api/path 给出带 why 的路径；没填过时说不�
   assert.ok(after.path.length > 0);
   assert.ok(after.path.every((n) => typeof n.why === 'string' && n.why.length > 0));
   assert.deepEqual(validatePathPayload(after), [], '路径不符合契约');
+});
+
+// ── 用户不会选的时候（2026-12-17 用户提问：「也没有一种可能，用户不会选」）──
+
+test('推一个：没自测就退回默认，并说明这是默认', () => {
+  const out = inferDirection({ caps: {}, hasSelfTest: false });
+  assert.equal(out.basis, 'default');
+  assert.equal(out.jobType, 'app');
+  assert.equal(out.aiDirection, 'app');
+  assert.ok(out.reason.length > 10);
+});
+
+test('推一个：自测分决定岗位，且理由指向最高那一项', () => {
+  // 技术/评测高 → 最像大模型厂商 PM
+  const lab = inferDirection({ caps: { tech: 3, product: 1, eval: 3, business: 0, ethics: 1, domain: 0 }, hasSelfTest: true });
+  assert.equal(lab.basis, 'self-test');
+  assert.equal(lab.jobType, 'model-lab');
+  // 行业高 → 最像行业垂直 PM
+  const vert = inferDirection({ caps: { tech: 1, product: 2, eval: 1, business: 2, ethics: 3, domain: 3 }, hasSelfTest: true });
+  assert.equal(vert.jobType, 'vertical');
+  assert.ok(vert.reason.includes('行业与工作流') || vert.reason.includes('伦理'), vert.reason);
+});
+
+test('推一个：技术到「能带人做」时，应用 PM 的方向抬到 Agent', () => {
+  const out = inferDirection({ caps: { tech: 3, product: 3, eval: 2, business: 1, ethics: 1, domain: 0 }, hasSelfTest: true });
+  assert.equal(out.jobType, 'app');
+  assert.equal(out.aiDirection, 'agent');
+});
+
+test('推的那个不是「他选的」：source 落库并原样读回', async (t) => {
+  const app = boot();
+  const url = await serve(t, app);
+  const inferred = await post(`${url}/api/profile`, { jobType: 'app', aiDirection: 'app', posture: 'unsure', codeDepth: 'l1', source: 'inferred' });
+  assert.equal(inferred.status, 200);
+  const got = await (await fetch(`${url}/api/profile`)).json();
+  assert.equal(got.profile.source, 'inferred');
+
+  // 本人再点一次提交 → 变回 chosen
+  await post(`${url}/api/profile`, { jobType: 'app', aiDirection: 'agent', posture: 'ai-native', codeDepth: 'l1' });
+  const again = await (await fetch(`${url}/api/profile`)).json();
+  assert.equal(again.profile.source, 'chosen');
+
+  // 非法 source 不许静默落库成别的值
+  assert.ok(!PROFILE_SOURCES.includes('guessed'));
+});
+
+test('建议接口只给建议、不落库', async (t) => {
+  const app = boot();
+  const url = await serve(t, app);
+  const r = await post(`${url}/api/profile/infer`, {});
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.basis, 'default');
+  assert.ok(body.reason.length > 0);
+  const after = await (await fetch(`${url}/api/profile`)).json();
+  assert.equal(after.profile.jobType, null, '建议接口不该写库');
 });

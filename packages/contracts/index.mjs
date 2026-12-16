@@ -724,6 +724,61 @@ export function validateProfilePayload(payload) {
   return errors;
 }
 
+/**
+ * 画像的来历：`chosen` 是本人点的，`inferred` 是推的（他没把握或干脆没填）。
+ * 页面上必须把两者分开显示 —— 「推的」被当成「他选的」，后面所有推荐都会失去解释力。
+ */
+export const PROFILE_SOURCES = Object.freeze(['chosen', 'inferred']);
+
+export const PROFILE_SOURCE_LABELS = Object.freeze({
+  chosen: '你自己选的',
+  inferred: '推的（随时可改）',
+});
+
+/**
+ * 用户不会选的时候，先给一个**能解释的**答案，而不是空着。
+ *
+ * 用法只有一种：预勾选 + 一句理由，本人仍然可以改。它不是「判定你是谁」，
+ * 所以在没有自测分时必须退回默认，并把话说明白（`basis='default'`）。
+ */
+export function inferDirection({ caps = {}, hasSelfTest = false } = {}) {
+  const zero = Object.fromEntries(CAPABILITIES.map((c) => [c, 0]));
+  const have = (cap) => Number(caps?.[cap] ?? zero[cap] ?? 0);
+
+  if (!hasSelfTest) {
+    return {
+      jobType: 'app',
+      aiDirection: 'app',
+      basis: 'default',
+      reason: '还没做能力自测，先按最宽的一条走（AI 应用 PM · 应用层），三个方向随时能换。',
+    };
+  }
+
+  // 岗位：现有能力和哪一类岗位的目标最接近（L1 距离越小越像）。平分时取靠前的，
+  // 也就是更宽的那个 —— 推错岗位比推宽了代价大。
+  let best = { jobType: 'app', dist: Infinity };
+  for (const job of JOB_TYPES) {
+    const target = JOB_CAP_TARGETS[job];
+    const dist = CAPABILITIES.reduce((s, c) => s + Math.abs(have(c) - (target[c] ?? 0)), 0);
+    if (dist < best.dist) best = { jobType: job, dist };
+  }
+  const jobType = best.jobType;
+
+  // 方向：跟着岗位走（应用 PM 默认做应用层，厂商 PM 默认在模型层…），
+  // 只有一项技术认知已经到「能带人做」时才往上抬一层到 Agent。
+  const byJob = { app: 'app', 'model-lab': 'model', platform: 'agent', vertical: 'industry' };
+  let aiDirection = byJob[jobType] ?? 'app';
+  const techPushed = jobType === 'app' && have('tech') >= 3;
+  if (techPushed) aiDirection = 'agent';
+
+  const top = CAPABILITIES.map((c) => ({ cap: c, v: have(c) })).sort((a, b) => b.v - a.v)[0];
+  const reason = `你在「${CAP_LABELS[top.cap]}」这一项最靠前（${top.v} 级），最像「${JOB_LABELS[jobType]}」要的人；方向先按这一类里最常见的走${
+    techPushed ? '，但技术已到能带人做，抬到 Agent 更划算' : ''
+  }。不对就直接改，下面每一项都会跟着重排。`;
+
+  return { jobType, aiDirection, basis: 'self-test', reason };
+}
+
 export function validatePathPayload(payload) {
   const errors = [];
   if (!Array.isArray(payload?.path)) return ['path 必须是数组'];

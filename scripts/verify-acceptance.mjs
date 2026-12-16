@@ -1529,4 +1529,21 @@ async function layerDirection() {
   check('direction', '画像一句话显示岗位与方向', dom.includes('AI 应用 PM') && dom.includes('Agent'));
   check('direction', '路径列表真的画出来了', /id="path-list"[\s\S]{0,600}node\.html\?id=/.test(dom));
   check('direction', '填过后不再摆出表单', !dom.includes('id="pf-form"'));
+
+  // 五、不会选的时候也要有出口：推一个（只给建议不落库）+ 先按默认存（标成「推测」）。
+  const before = await get('/api/profile');
+  const infer = await post('/api/profile/infer', {});
+  check('direction', 'POST /api/profile/infer 给出建议', infer.status === 200 && typeof infer.body?.reason === 'string' && infer.body.reason.length > 0);
+  check('direction', '建议带得出依据（default 或 self-test）', ['default', 'self-test'].includes(infer.body?.basis));
+  const afterInfer = await get('/api/profile');
+  check('direction', '建议接口不写库', afterInfer.body?.profile?.updatedAt === before.body?.profile?.updatedAt);
+
+  const assumed = await post('/api/profile', { jobType: 'app', aiDirection: 'app', posture: 'unsure', codeDepth: 'l1', source: 'inferred' });
+  check('direction', '可以按「推测」存下来', assumed.status === 200);
+  const readBack = await get('/api/profile');
+  check('direction', '推测存下来后能读回来（source=inferred）', readBack.body?.profile?.source === 'inferred');
+  // 还回本人选的那一版，后面各层看到的是同一次运行的一致状态
+  await post('/api/profile', { jobType: 'app', aiDirection: 'agent', posture: 'ai-native', codeDepth: 'l1', source: 'chosen' });
+  const restored = await get('/api/profile');
+  check('direction', '本人再提交一次就变回 chosen', restored.body?.profile?.source === 'chosen');
 }

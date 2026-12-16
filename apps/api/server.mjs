@@ -35,6 +35,8 @@ import {
   effectiveTargets,
   directionGaps,
   validateProfilePayload,
+  inferDirection,
+  PROFILE_SOURCES,
   selfTestLevel,
   selfTestStart,
 } from '../../packages/contracts/index.mjs';
@@ -78,6 +80,8 @@ function profilePayload(db) {
     testedAt: testedAt ?? null,
     targets,
     gaps: targets ? directionGaps(profile.jobType, profile.aiDirection, caps) : [],
+    // 不会选的时候的预勾选：给得出理由才算建议，给不出就退回默认（basis='default'）。
+    suggest: inferDirection({ caps, hasSelfTest }),
     options: {
       jobTypes: JOB_TYPES,
       aiDirections: AI_DIRECTIONS,
@@ -528,12 +532,19 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       return json(res, 200, profilePayload(db));
     }
 
+    // 不会选：只给建议，不落库。落库必须由人确认，否则「推的」会被当成「他选的」。
+    if (pathname === '/api/profile/infer' && req.method === 'POST') {
+      const { caps, hasSelfTest } = capsForUser(db);
+      return json(res, 200, { ok: true, ...inferDirection({ caps, hasSelfTest }), caps, hasSelfTest });
+    }
+
     if (pathname === '/api/profile' && req.method === 'POST') {
       const body = await readBody(req);
       const problems = validateProfilePayload(body);
       if (problems.length) return json(res, 400, { error: problems.join('; ') });
+      const source = PROFILE_SOURCES.includes(body?.source) ? body.source : 'chosen';
       try {
-        saveProfile(db, body);
+        saveProfile(db, body, { source });
       } catch (err) {
         return json(res, 500, { error: err.message });
       }

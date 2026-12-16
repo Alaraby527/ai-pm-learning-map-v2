@@ -24,6 +24,7 @@ import {
   AI_DIRECTIONS,
   POSTURES,
   CODE_DEPTHS,
+  PROFILE_SOURCES,
   capsFromSelfTest,
 } from '../../packages/contracts/index.mjs';
 
@@ -1873,16 +1874,18 @@ export function getProfile(db) {
     aiDirection: value('aiDirection'),
     posture: value('posture'),
     codeDepth: value('codeDepth'),
+    source: value('source'),
     updatedAt: byKey.get('jobType')?.updated_at ?? null,
   };
 }
 
-export function saveProfile(db, payload, { now = new Date() } = {}) {
+export function saveProfile(db, payload, { now = new Date(), source = 'chosen' } = {}) {
   const errors = [];
   if (!JOB_TYPES.includes(payload?.jobType)) errors.push('jobType');
   if (!AI_DIRECTIONS.includes(payload?.aiDirection)) errors.push('aiDirection');
   if (!POSTURES.includes(payload?.posture)) errors.push('posture');
   if (!CODE_DEPTHS.includes(payload?.codeDepth)) errors.push('codeDepth');
+  if (!PROFILE_SOURCES.includes(source)) errors.push('source');
   if (errors.length) throw new Error(`画像不合法：${errors.join(',')}`);
   const at = now.toISOString();
   const up = db.prepare(
@@ -1894,6 +1897,7 @@ export function saveProfile(db, payload, { now = new Date() } = {}) {
     up.run('aiDirection', payload.aiDirection, at);
     up.run('posture', payload.posture, at);
     up.run('codeDepth', payload.codeDepth, at);
+    up.run('source', source, at);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
