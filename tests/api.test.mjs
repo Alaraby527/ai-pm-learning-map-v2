@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createApp } from '../apps/api/server.mjs';
 import { getStats, countRows } from '../apps/api/db.mjs';
-import { validateMapPayload, validatePlanPayload, validateWeeksPayload, VIEWS, JUDGE_DEFAULTS } from '../packages/contracts/index.mjs';
+import { validateMapPayload, validatePlanPayload, validateWeeksPayload, validateSelfTestPayload, VIEWS, JUDGE_DEFAULTS } from '../packages/contracts/index.mjs';
 
 /** 起一个内存数据库的服务，端口让系统分配。 */
 async function boot() {
@@ -588,4 +588,57 @@ test('/api/answer/judge 参数不对时说清缺什么', async (t) => {
   const missing = await app.post('/api/answer/judge', { nodeId: 'f-prd', ordinal: 99, text: '答案' });
   assert.equal(missing.status, 404);
   assert.ok(missing.body.error.includes('99'), missing.body.error);
+});
+
+// ── 能力自测（2026-12-16）──────────────────────────────────
+test('GET /api/self-test：15 题、五维各 3 题、每题 4 个选项，符合契约', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const r = await app.get('/api/self-test');
+  assert.equal(r.status, 200);
+  assert.deepEqual(validateSelfTestPayload(r.body), []);
+  assert.equal(r.body.questions.length, 15);
+  assert.equal(r.body.last, null);
+});
+
+test('POST /api/self-test：全选最内行得 100 分、给出起点；缺一题 400；越界下标 400', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { body } = await app.get('/api/self-test');
+  const answers = Object.fromEntries(body.questions.map((q) => [q.id, 3]));
+  const r = await app.post('/api/self-test', { answers });
+  assert.equal(r.status, 200);
+  assert.deepEqual(validateSelfTestPayload(r.body), []);
+  assert.ok(r.body.last, '交卷后必须带 last');
+  for (const d of r.body.last.dims) assert.equal(d.score, 100);
+  assert.ok(r.body.last.start?.nodeId, '必须给出起点节点');
+
+  const partial = { ...answers };
+  delete partial[body.questions[0].id];
+  assert.equal((await app.post('/api/self-test', { answers: partial })).status, 400);
+  assert.equal((await app.post('/api/self-test', { answers: { ...answers, [body.questions[0].id]: 4 } })).status, 400);
+});
+
+test('POST /api/self-test 全选最外行得 0 分；第二次交卷替换第一次的「最近一次」', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const { body } = await app.get('/api/self-test');
+  const zero = Object.fromEntries(body.questions.map((q) => [q.id, 0]));
+  const r1 = await app.post('/api/self-test', { answers: zero });
+  assert.equal(r1.body.last.dims.every((x) => x.score === 0), true);
+  const top = Object.fromEntries(body.questions.map((q) => [q.id, 3]));
+  const r2 = await app.post('/api/self-test', { answers: top });
+  assert.equal(r2.body.last.dims.every((x) => x.score === 100), true);
+  const after = await app.get('/api/self-test');
+  assert.equal(after.body.last.dims.every((x) => x.score === 100), true);
+});
+
+test('GET /api/plan 的每个节点都带 deliverable 字段（空串也是字符串）', async (t) => {
+  const app = await boot();
+  t.after(() => app.close());
+  const r = await app.get('/api/plan?view=all&hours=1.5');
+  assert.equal(r.status, 200);
+  const nodes = r.body.days.flatMap((d) => d.nodes);
+  assert.ok(nodes.length > 0);
+  for (const n of nodes) assert.equal(typeof n.deliverable, 'string');
 });

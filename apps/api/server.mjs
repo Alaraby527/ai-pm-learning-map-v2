@@ -7,15 +7,30 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  getMap, getNode, getStats, listResources, listCandidates, getCandidate, confirmCandidate, rejectCandidate, setProgress, getProgress, listSyncRuns, lastSyncRun, initDb, getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr, searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows, wikiTree, getUpstreamCheck, recordQuizAttempt, listWrongQuiz, recordQuestionAttempt, listWrongAnswers, getSettings, saveSettings, getJudgeConfig, recordJudgeRun, lastJudgeRun, getInterviewQa, recordInterviewAttempt, lastInterviewAttempt, listWrongInterview
+  getMap, getNode, getStats, listResources, listCandidates, getCandidate, confirmCandidate, rejectCandidate, setProgress, getProgress, listSyncRuns, lastSyncRun, initDb, getLesson, getRecap, setRecap, gradeReview, getReviewCard, listDueReviews, countLearnRows, todayStr, searchWikiDocs, getWikiDoc, listWikiSections, listAllWikiDocs, listWikiDocsForNode, countWikiRows, wikiTree, getUpstreamCheck, recordQuizAttempt, listWrongQuiz, recordQuestionAttempt, listWrongAnswers, getSettings, saveSettings, getJudgeConfig, recordJudgeRun, lastJudgeRun, getInterviewQa, recordInterviewAttempt, lastInterviewAttempt, listWrongInterview, saveSelfTest, lastSelfTest
 } from './db.mjs';
+import { SELF_TEST_QUESTIONS } from './seed/self-test.mjs';
 import { buildPlan, buildWeeks } from './plan.mjs';
 import { makeClient } from './github.mjs';
 import { runMetadataSync, runDiscovery, needsSync, LOW_SCORE } from './sync.mjs';
 import { checkUpstream, checkIsFresh, pullMissing, linkNodes, freshnessSummary } from './wiki.mjs';
 import { describeCandidate } from './gloss.mjs';
 import { judgeAnswer, pingModel } from './judge.mjs';
-import { isStatus, isView, VIEW_DEFAULT, JUDGE_DEFAULTS, validateNodeInterview } from '../../packages/contracts/index.mjs';
+import {
+  isStatus,
+  isView,
+  VIEW_DEFAULT,
+  JUDGE_DEFAULTS,
+  validateNodeInterview,
+  SELF_TEST_DIMENSIONS,
+  SELF_TEST_DIM_LAYER,
+  SELF_TEST_DIM_LABELS,
+  SELF_TEST_PER_DIM,
+  SELF_TEST_MAX_SCORE,
+  SELF_TEST_THRESHOLDS,
+  selfTestLevel,
+  selfTestStart,
+} from '../../packages/contracts/index.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const WEB_ROOT = join(HERE, '..', 'web');
@@ -34,6 +49,33 @@ const MIME = {
  */
 function pickView(searchParams) {
   return searchParams.get('view') ?? searchParams.get('track') ?? VIEW_DEFAULT;
+}
+
+
+/**
+ * 能力自测的响应体：题目 + 最近一次结果（含起点建议）。
+ *
+ * 起点建议是**算出来的**，不是写死的：取最弱且对得上地图层的那一维，
+ * 再按计划顺序取该层里第一个还没学的节点。两步都复用现有代码，不另立一套顺序。
+ */
+function selfTestPayload(db) {
+  const questions = SELF_TEST_QUESTIONS.map((q) => ({ id: q.id, dim: q.dim, q: q.q, options: q.options }));
+  let last = null;
+  const raw = lastSelfTest(db);
+  if (raw) {
+    const start = selfTestStart(raw.dims);
+    const ordered = buildPlan(db, { view: 'all' }).days.flatMap((d) => d.nodes);
+    const startNode = start ? ordered.find((n) => n.layer_id === start.layerId) : null;
+    const startOrdinal = start ? db.prepare('SELECT ordinal FROM layers WHERE id = ?').get(start.layerId)?.ordinal : null;
+    last = {
+      at: raw.at,
+      dims: raw.dims,
+      start: startNode
+        ? { dim: start.dim, dimLabel: SELF_TEST_DIM_LABELS[start.dim], layerId: start.layerId, layerOrdinal: startOrdinal, nodeId: startNode.id, nodeTitle: startNode.title }
+        : null,
+    };
+  }
+  return { questions, last };
 }
 
 export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), client = makeClient(), log = console.log } = {}) {
@@ -420,6 +462,38 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       }
     }
 
+    // 能力自测：GET 拿题与上次结果，POST 交卷。
+    // 卷子必须 15 题全答、每答都是 0–3 的整数 —— 缺一题就 400，不拿 0 分静默顶替。
+    if (pathname === '/api/self-test' && req.method === 'GET') {
+      return json(res, 200, selfTestPayload(db));
+    }
+
+    if (pathname === '/api/self-test' && req.method === 'POST') {
+      const body = await readBody(req);
+      const answers = body?.answers ?? {};
+      const sums = new Map(SELF_TEST_DIMENSIONS.map((d) => [d, 0]));
+      const counts = new Map(SELF_TEST_DIMENSIONS.map((d) => [d, 0]));
+      for (const q of SELF_TEST_QUESTIONS) {
+        const chosen = answers[q.id];
+        if (!Number.isInteger(chosen) || chosen < 0 || chosen > q.options.length - 1) {
+          return json(res, 400, { error: `第 ${q.id} 题没有有效的选项下标` });
+        }
+        sums.set(q.dim, sums.get(q.dim) + chosen);
+        counts.set(q.dim, counts.get(q.dim) + 1);
+      }
+      const scores = {};
+      for (const d of SELF_TEST_DIMENSIONS) {
+        // 百分比 = 得分 ÷ 满分 × 100。满分从题数算出来，不写死 9 —— 以后加题不用回头改这里。
+        scores[d] = Math.round((sums.get(d) / (counts.get(d) * (SELF_TEST_MAX_SCORE / SELF_TEST_PER_DIM))) * 100);
+      }
+      try {
+        saveSelfTest(db, scores);
+      } catch (err) {
+        return json(res, 500, { error: err.message });
+      }
+      return json(res, 200, { ok: true, ...selfTestPayload(db) });
+    }
+
     if (pathname === '/api/resources' && req.method === 'GET') {
       return json(res, 200, { items: listResources(db, { staleOnly: searchParams.get('stale') === '1' }) });
     }
@@ -598,7 +672,7 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'no-store' });
         return res.end(buf);
       }
-      if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html', '/wrong.html', '/settings.html'].includes(url.pathname)) {
+      if (['/node.html', '/plan.html', '/candidates.html', '/wiki.html', '/wrong.html', '/settings.html', '/self-test.html'].includes(url.pathname)) {
         return await renderPage(res, url.pathname.slice(1), {
           stats: getStats(db),
           syncedAt: lastSyncRun(db, 'metadata')?.finished_at ?? null,

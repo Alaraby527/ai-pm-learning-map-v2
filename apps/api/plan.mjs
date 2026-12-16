@@ -4,7 +4,7 @@
  */
 import { capacityMinutes, viewRange, VIEW_DEFAULT } from '../../packages/contracts/index.mjs';
 // 只读一个派生量（节点被几道真题点到），**不参与排序** —— 顺序仍由依赖决定。
-import { interviewHits } from './db.mjs';
+import { interviewHits, deliverableByNode } from './db.mjs';
 
 /** Kahn 拓扑排序，同层内按时长从长到短（先啃硬骨头），再按 id 保证确定性。 */
 export function topoSort(nodes, edges, { layerOrdinal = new Map() } = {}) {
@@ -162,6 +162,7 @@ export function buildPlan(db, { hours = 1.5, view = VIEW_DEFAULT, now = new Date
   // 面试命中数只用来「标出哪几天含金量高」，不参与排序：
   // 顺序是硬依赖驱动的，AGENTS.md 钉死「推进表与日计划必须是同一个顺序」。
   const hits = interviewHits(db);
+  const deliverables = deliverableByNode(db);
 
   const shaped = days.map((d) => {
     const items = [];
@@ -175,6 +176,7 @@ export function buildPlan(db, { hours = 1.5, view = VIEW_DEFAULT, now = new Date
         est_minutes: n.est_minutes,
         layer_id: n.layer_id,
         interviewHits: hits.get(n.id) ?? 0,
+        deliverable: deliverables.get(n.id) ?? '',
         prereqs: inTrack,
         prereqsSatisfied: already,
         why: inTrack.length
@@ -251,6 +253,7 @@ export function buildWeeks(
   const { ordered, prereqMap } = coreOrder(db, min, max);
   const days = packDays(ordered, capacityPerDay, prereqMap);
   const hits = interviewHits(db);
+  const deliverables = deliverableByNode(db);
 
   const layers = db.prepare('SELECT id, title, ordinal, exit_artifact FROM layers').all();
   const layerById = new Map(layers.map((l) => [l.id, l]));
@@ -281,6 +284,7 @@ export function buildWeeks(
           est_minutes: n.est_minutes,
           layer_id: n.layer_id,
           interviewHits: hits.get(n.id) ?? 0,
+        deliverable: deliverables.get(n.id) ?? '',
           layer_title: layerById.get(n.layer_id)?.title ?? n.layer_id,
         };
       })

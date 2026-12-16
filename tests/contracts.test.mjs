@@ -124,15 +124,15 @@ test('validatePlanPayload 抓到「前提出现在后面」', () => {
   const plan = {
     capacity: 90,
     days: [
-      { day: 1, totalMinutes: 60, nodes: [{ id: 'b', prereqs: ['a'], est_minutes: 60 }] },
-      { day: 2, totalMinutes: 40, nodes: [{ id: 'a', prereqs: [], est_minutes: 40 }] },
+      { day: 1, totalMinutes: 60, nodes: [{ id: 'b', prereqs: ['a'], est_minutes: 60, deliverable: '一份 PRD' }] },
+      { day: 2, totalMinutes: 40, nodes: [{ id: 'a', prereqs: [], est_minutes: 40, deliverable: '' }] },
     ],
   };
   assert.ok(validatePlanPayload(plan).some((e) => e.includes('前置 a 未在此之前完成')));
 });
 
 test('validatePlanPayload 允许单节点独占一天时超容量', () => {
-  const plan = { capacity: 60, days: [{ day: 1, totalMinutes: 120, nodes: [{ id: 'a', prereqs: [], est_minutes: 120 }] }] };
+  const plan = { capacity: 60, days: [{ day: 1, totalMinutes: 120, nodes: [{ id: 'a', prereqs: [], est_minutes: 120, deliverable: '' }] }] };
   assert.deepEqual(validatePlanPayload(plan), []);
 });
 
@@ -190,4 +190,9 @@ test('知识库导航：页面不许再抄一份目录名，id 必须和契约�
 
 test('INTERVIEW_SECTION 是面试真题分区，不是随手写的字面量', () => {
   assert.equal(INTERVIEW_SECTION, '04-interview');
+});
+
+test('validatePlanPayload 抓到缺少 deliverable 字段（空串允许，缺字段不行）', () => {
+  const plan = { capacity: 60, days: [{ day: 1, totalMinutes: 60, nodes: [{ id: 'a', prereqs: [], est_minutes: 60 }] }] };
+  assert.ok(validatePlanPayload(plan).some((e) => e.includes('deliverable')));
 });

@@ -374,6 +374,9 @@ export function validatePlanPayload(payload) {
       if (!only) errors.push(`第 ${day.day} 天超容量：${day.totalMinutes} > ${payload.capacity}`);
     }
     for (const n of day.nodes ?? []) {
+      // 计划行必须能说出「今天学完手里多出什么」。空字符串是允许的（有些节点没写产出），
+      // 但**字段缺失**不行 —— 缺了前端只会画出一片空白，看不出是没写还是没取到。
+      if (typeof n.deliverable !== 'string') errors.push(`第 ${day.day} 天的 ${n.id} 缺少 deliverable 字段`);
       for (const p of n.prereqs ?? []) {
         if (!seen.has(p)) {
           errors.push(`第 ${day.day} 天的 ${n.id} 前置 ${p} 未在此之前完成`);
@@ -412,6 +415,7 @@ export function validateWeeksPayload(payload) {
       local.add(n.id);
       if (seen.has(n.id)) errors.push(`节点 ${n.id} 在第 ${w.week} 周重复出现（前面已经排过）`);
       if (!(n.est_minutes > 0)) errors.push(`节点 ${n.id} 的 est_minutes 必须为正`);
+      if (typeof n.deliverable !== 'string') errors.push(`节点 ${n.id} 缺少 deliverable 字段`);
       seen.add(n.id);
     }
     const sum = (w.nodes ?? []).reduce((s, n) => s + n.est_minutes, 0);
@@ -472,5 +476,97 @@ export function validateWikiTreePayload(payload) {
   });
 
   if (payload.total !== counted) errors.push(`total ${payload.total} 与树里的条数 ${counted} 不符`);
+  return errors;
+}
+
+// ── 能力自测（2026-12-16）────────────────────────────────────
+// 五维能力诊断：15 道题（每维 3 道），按选项序号 0–3 记分，每维满分 9。
+// 分数的用途只有一个：告诉你「该从哪一层开始」—— 不是给你打个总评。
+export const SELF_TEST_DIMENSIONS = Object.freeze(['tech', 'product', 'data', 'business', 'ethics']);
+
+export const SELF_TEST_DIM_LABELS = Object.freeze({
+  tech: '技术认知',
+  product: '产品基本功',
+  data: '数据与评估',
+  business: '商业判断',
+  ethics: '伦理与合规',
+});
+
+// 每一维对应地图上的一层；`ethics` 对应 null —— 地图上没有「合规」这一层，
+// 硬挂到别的层会给出一个错得很难看出来的「起点建议」。
+export const SELF_TEST_DIM_LAYER = Object.freeze({
+  tech: 'ai-basics',
+  product: 'foundation',
+  data: 'eval-engineering',
+  business: 'shipping',
+  ethics: null,
+});
+
+export const SELF_TEST_LEVELS = Object.freeze(['weak', 'ok', 'strong']);
+
+export const SELF_TEST_LEVEL_LABELS = Object.freeze({
+  weak: '要先补',
+  ok: '能上手',
+  strong: '可以直接跳过基础',
+});
+
+export const SELF_TEST_THRESHOLDS = Object.freeze({ ok: 50, strong: 75 });
+export const SELF_TEST_QUIZ_COUNT = 15;
+export const SELF_TEST_PER_DIM = 3;
+export const SELF_TEST_MAX_SCORE = 9;
+
+/** 0–100 的维度得分 → 三档水平。分界写死在这里，页面与测试取同一份。 */
+export function selfTestLevel(score) {
+  if (score >= SELF_TEST_THRESHOLDS.strong) return 'strong';
+  if (score >= SELF_TEST_THRESHOLDS.ok) return 'ok';
+  return 'weak';
+}
+
+/**
+ * 从五维得分里挑出「最弱且对得上地图层」的那一维，作为起点建议。
+ * 平了取维度表里靠前的那个（顺序稳定，不靠对象键序）。
+ */
+export function selfTestStart(dims) {
+  let pick = null;
+  for (const d of SELF_TEST_DIMENSIONS) {
+    const l = SELF_TEST_DIM_LAYER[d];
+    if (!l) continue;
+    const row = (dims ?? []).find((x) => x.dim === d);
+    if (!row) continue;
+    if (!pick || row.score < pick.score) pick = { dim: d, score: row.score, layerId: l };
+  }
+  return pick;
+}
+
+/** `GET /api/self-test` 与 `POST /api/self-test` 的响应校验。 */
+export function validateSelfTestPayload(payload) {
+  const errors = [];
+  if (!Array.isArray(payload?.questions)) errors.push('questions 必须是数组');
+  else {
+    if (payload.questions.length !== SELF_TEST_QUIZ_COUNT) {
+      errors.push(`题目数应为 ${SELF_TEST_QUIZ_COUNT}，实际 ${payload.questions.length}`);
+    }
+    for (const [i, q] of payload.questions.entries()) {
+      if (!SELF_TEST_DIMENSIONS.includes(q?.dim)) errors.push(`第 ${i + 1} 题的维度非法：${q?.dim}`);
+      if (!Array.isArray(q?.options) || q.options.length !== 4) errors.push(`第 ${i + 1} 题必须有 4 个选项`);
+      if (typeof q?.q !== 'string' || !q.q) errors.push(`第 ${i + 1} 题没有题干`);
+    }
+    for (const d of SELF_TEST_DIMENSIONS) {
+      const n = payload.questions.filter((q) => q.dim === d).length;
+      if (n !== SELF_TEST_PER_DIM) errors.push(`维度 ${d} 应有 ${SELF_TEST_PER_DIM} 道题，实际 ${n}`);
+    }
+  }
+  const last = payload?.last;
+  if (last) {
+    if (!Array.isArray(last.dims) || last.dims.length !== SELF_TEST_DIMENSIONS.length) {
+      errors.push('last.dims 必须五维各一行');
+    }
+    for (const row of last.dims ?? []) {
+      if (!SELF_TEST_DIMENSIONS.includes(row.dim)) errors.push(`last.dims 维度非法：${row.dim}`);
+      if (!(row.score >= 0 && row.score <= 100)) errors.push(`维度 ${row.dim} 得分越界：${row.score}`);
+      if (!SELF_TEST_LEVELS.includes(row.level)) errors.push(`维度 ${row.dim} 水平值非法：${row.level}`);
+    }
+    if (!last.start?.nodeId) errors.push('last.start 必须指向一个起点节点');
+  }
   return errors;
 }

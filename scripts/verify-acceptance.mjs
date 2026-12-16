@@ -20,7 +20,7 @@ import { loadLessons } from '../apps/api/seed/lessons.mjs';
 import { NODES } from '../apps/api/seed/nodes.mjs';
 import { startTestServer } from './lib/test-server.mjs';
 import { openBrowser } from './lib/browser.mjs';
-import { validateWeeksPayload, validateWikiTreePayload, validateNodeInterview, VIEWS, VIEW_SCOPE, viewRange, WIKI_DIR_LABELS, WIKI_SECTION_LABELS, INTERVIEW_SECTION } from '../packages/contracts/index.mjs';
+import { validateWeeksPayload, validateWikiTreePayload, validateNodeInterview, VIEWS, VIEW_SCOPE, viewRange, WIKI_DIR_LABELS, WIKI_SECTION_LABELS, INTERVIEW_SECTION, INTERVIEW_META_NODES } from '../packages/contracts/index.mjs';
 
 // 不传 baseUrl 就自己起一份真库副本：这一层要 POST 作答与判读，写进真库就等于
 // 往用户的学习记录里塞「不是他写的答案」。
@@ -586,6 +586,7 @@ await layer('learn', layerLearn);
 await layer('provenance', layerProvenance);
 await layer('views', layerViews);
 await layer('quiz', layerQuiz);
+await layer('selftest', layerSelfTest);
 await layer('answer', layerAnswer);
 await layer('candidates', layerCandidates);
 await layer('judge', layerJudge);
@@ -1164,6 +1165,84 @@ async function layerQuiz() {
  * 这一组里最要紧的不是「接口 200」，而是**署名与许可没丢**，以及**正文能在站内读完** ——
  * 这两条是用户拍板入库时明确要求的东西（原链接必须还在，但不许把学习推回外链）。
  */
+
+// ── 能力自测 + 计划产出 + 真题色阶（2026-12-16）─────────────────────
+async function layerSelfTest() {
+  // 一、题组本身：15 题、五维各 3 题、每题 4 个选项。少一道题，画像就少一维，
+// 而页面看不出来 —— 它只会把那一维画成 0 分。
+  const q = await get('/api/self-test');
+  check('self-test', 'GET /api/self-test 200', q.status === 200);
+  const questions = q.body.questions ?? [];
+  check('self-test', '题目共 15 道', questions.length === 15, `实际 ${questions.length}`);
+  const byDim = {};
+  for (const x of questions) byDim[x.dim] = (byDim[x.dim] ?? 0) + 1;
+  check('self-test', '五个维度各有 3 道题', Object.keys(byDim).length === 5 && Object.values(byDim).every((n) => n === 3), JSON.stringify(byDim));
+  check('self-test', '每题都是 4 个选项', questions.every((x) => x.options?.length === 4));
+
+  // 二、交卷：全选第 1 个选项 = 0 分，全选最后 = 100 分。
+  // 这是唯一能证明「选项顺序就是分数」的办法 —— 顺序被谁调换了，这里立刻红。
+  const worst = Object.fromEntries(questions.map((x) => [x.id, 0]));
+  const best = Object.fromEntries(questions.map((x) => [x.id, 3]));
+  const low = await post('/api/self-test', { answers: worst });
+  check('self-test', '全选第一个选项得 0 分', low.status === 200 && low.body.last?.dims?.every((d) => d.score === 0), JSON.stringify(low.body.last?.dims));
+  const high = await post('/api/self-test', { answers: best });
+  check('self-test', '全选最后一个选项得 100 分', high.status === 200 && high.body.last?.dims?.every((d) => d.score === 100), JSON.stringify(high.body.last?.dims));
+
+  // 三、起点建议必须真落在地图上：给了 nodeId 却查不到节点，等于指了一个不存在的方向。
+  const start = high.body.last?.start;
+  const map = await get('/api/map?view=all');
+  const mapNodes = (map.body.layers ?? []).flatMap((l) => l.nodes);
+  const startNode = start ? mapNodes.find((n) => n.id === start.nodeId) : null;
+  check('self-test', '起点建议指向地图上真实存在的节点', Boolean(startNode), `nodeId=${start?.nodeId}`);
+  check('self-test', '起点所在层与该维度对应的层一致', Boolean(startNode) && startNode.layer_id === start.layerId, `${startNode?.layer_id} vs ${start?.layerId}`);
+
+  // 四、缺题与越界都必须 400：拿 0 分静默顶替，会让人以为「这一维我全错」。
+  const partial = { ...best };
+  delete partial[questions[0]?.id];
+  const miss = await post('/api/self-test', { answers: partial });
+  check('self-test', '缺一题交卷返回 400', miss.status === 400);
+  const oob = await post('/api/self-test', { answers: { ...best, [questions[0]?.id]: 9 } });
+  check('self-test', '越界的选项下标返回 400', oob.status === 400);
+
+  // 五、计划行必须带「产出」：字段缺失前端只会画出一片空白，看不出是没写还是没取到。
+  const plan = await get('/api/plan?view=all&hours=1.5');
+  const planNodes = (plan.body.days ?? []).flatMap((d) => d.nodes);
+  check('plan-deliverable', '每个计划节点都有 deliverable 字段', planNodes.length > 0 && planNodes.every((n) => typeof n.deliverable === 'string'));
+  const withDlv = planNodes.filter((n) => n.deliverable.trim()).length;
+  check('plan-deliverable', '至少一半节点写了产出', withDlv >= Math.ceil(planNodes.length / 2), `${withDlv}/${planNodes.length}`);
+  const weeks = await get('/api/plan/weeks?view=all&hours=1.5');
+  const weekNodes = (weeks.body.weeks ?? []).flatMap((w) => w.nodes);
+  check('plan-deliverable', '周表节点与计划节点用的是同一份产出', weekNodes.length > 0 && weekNodes.every((n) => typeof n.deliverable === 'string'));
+  const planDlv = new Map(planNodes.map((n) => [n.id, n.deliverable]));
+  const mismatch = weekNodes.filter((n) => planDlv.get(n.id) !== n.deliverable);
+  check('plan-deliverable', '同一个节点的产出在两处逐字一致', mismatch.length === 0, mismatch.slice(0, 3).map((n) => n.id).join(','));
+
+  // 六、首页：图例必须写着，四档必须真的画在卡上，且档位与 interviewHits 对得上。
+  const home = browser ? await browserDom('/?view=all', { ready: /data-node=/, budget: 8 }) : null;
+  if (!home) {
+    skipped += 1;
+    results.push({ layer: 'page', name: '地图色阶与自测页 DOM', skipped: true, detail: '本机没有可用无头浏览器' });
+  } else {
+    check('page', '首页有真题色阶图例', /核心必考/.test(home) && /高频重点/.test(home) && /加分亮点/.test(home));
+    const hits = new Map(mapNodes.map((n) => [n.id, n.interviewHits ?? 0]));
+    const cards = [...home.matchAll(/article class="node([^"]*)" data-node="([^"]+)"/g)];
+    check('page', '地图卡片都画出来了', cards.length > 0, `${cards.length} 张`);
+    const tierOf = (cls) => (cls.includes('hot-3') ? 3 : cls.includes('hot-2') ? 2 : cls.includes('hot-1') ? 1 : 0);
+    const expectTier = (h) => (h >= 5 ? 3 : h >= 3 ? 2 : h >= 1 ? 1 : 0);
+    const bad = cards.filter((m) => !INTERVIEW_META_NODES.includes(m[2]) && tierOf(m[1]) !== expectTier(hits.get(m[2]) ?? 0));
+    check('page', '卡片色阶与真题命中次数一致', bad.length === 0, bad.slice(0, 3).map((m) => m[2]).join(','));
+    const meta = cards.find((m) => m[2] === 's-interview');
+    check('page', '元节点不做重点高亮', Boolean(meta) && tierOf(meta[1]) === 0, meta ? meta[1] : '');
+    check('page', '首页有「五层学完」交付物清单', /五层学完/.test(home) && /项成果/.test(home));
+
+    const st = await browserDom('/self-test.html', { ready: /data-q=/, budget: 8 });
+    const qCount = (String(st ?? '').match(/data-q="/g) || []).length;
+    check('page', '自测页画出 15 道题', qCount === 15, `${qCount} 道`);
+    const stText = String(st ?? '');
+    check('page', '自测页写明「从上到下就是从外行到内行」', /从外行到内行/.test(stText));
+  }
+}
+
 async function layerWiki() {
   const db = openDb(DB_PATH);
   const docs = db.prepare('SELECT COUNT(*) AS c FROM wiki_docs').get().c;

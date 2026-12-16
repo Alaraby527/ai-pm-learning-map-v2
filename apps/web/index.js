@@ -5,6 +5,8 @@ import {
   STATUS_LABELS,
   STATUSES,
   INTERVIEW_META_NODES,
+  SELF_TEST_DIM_LABELS as DIM_LABELS,
+  SELF_TEST_LEVEL_LABELS as LEVEL_LABELS,
 } from '/contracts.js';
 
 // URL 里的 view 必须先过白名单。之前直接拿 URL 原值去请求，`?view=bogus` 会让 /api/map 返回 400，
@@ -295,8 +297,20 @@ async function pullWiki() {
  * 一高亮它，地图上最显眼的那张卡就永远是「先学怎么面试」，等于把答案引到元问题上。
  * 判定用契约里的 INTERVIEW_META_NODES，不在前端另写一份名单。
  */
-function hot(n) {
-  return n.interviewHits >= 6 && !INTERVIEW_META_NODES.includes(n.id);
+function hotLevel(n) {
+  // 元节点问的是「怎么面试」，它命中最多。给它上色，地图上最显眼的永远是「先学怎么面试」。
+  if (INTERVIEW_META_NODES.includes(n.id)) return 0;
+  const h = n.interviewHits ?? 0;
+  if (h >= 5) return 3;
+  if (h >= 3) return 2;
+  if (h >= 1) return 1;
+  return 0;
+}
+
+/** 四档颜色 → class。档位与 index.html 的图例、CSS 里的 hot-1..3 必须一一对应。 */
+function hotClass(n) {
+  const lv = hotLevel(n);
+  return lv ? ` hot-${lv}` : '';
 }
 
 function nodeCard(n) {
@@ -310,7 +324,7 @@ function nodeCard(n) {
     .filter(Boolean)
     .join('');
   return `
-    <article class="node ${status === 'done' ? 'done' : ''}${hot(n) ? ' iv-hot' : ''}" data-node="${esc(n.id)}">
+    <article class="node ${status === 'done' ? 'done' : ''}${hotClass(n)}" data-node="${esc(n.id)}">
       <div class="node-head">
         <div>
           <h3 class="node-title"><a href="/node.html?id=${encodeURIComponent(n.id)}">${esc(n.title)}</a></h3>
@@ -524,6 +538,7 @@ function renderWeeks(w) {
         .map(
           (n) => `<a class="flex items-baseline gap-2 border-b border-hair py-1.5 last:border-b-0 hover:bg-paper-2" href="/node.html?id=${encodeURIComponent(n.id)}">
             <span class="font-bold">${esc(n.title)}</span>
+            ${n.deliverable ? `<span class="min-w-0 flex-1 truncate text-[11px] text-muted" title="${esc(n.deliverable)}">产出：${esc(n.deliverable)}</span>` : ''}
             ${n.interviewHits > 0 ? `<span class="shrink-0 border border-hair bg-white px-1 text-[10px] font-bold text-muted">真题 ${n.interviewHits}</span>` : ''}
             <span class="ml-auto shrink-0 text-[11px] text-muted tabular-nums">${humanMinutes(n.est_minutes)}</span>
           </a>`
@@ -594,6 +609,92 @@ async function loadDue() {
     : '<p class="py-2 text-sm text-muted">今天没有到期的复习卡。学完一个节点、给它打个分，它就会在这里排队。</p>';
 }
 
+
+/**
+ * 能力自测入口块：只回答「上次测了什么时候、五维各多少、该从哪开始」。
+ * 一次都没测过时这里是一句引导，不是一排空条 —— 空条会被读成「五个维度全是 0 分」。
+ */
+async function loadSelfTest() {
+  const box = $('#self-test-last');
+  if (!box) return;
+  try {
+    const res = await fetch('/api/self-test');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    const last = data.last;
+    if (!last) {
+      box.innerHTML =
+        '<p class="text-sm text-ink-soft">还没测过。15 道题能看到自己在技术、产品、数据、商业、合规五个维度上的位置，以及<b class="font-bold">该从哪一层开始</b>。</p>';
+      return;
+    }
+    const when = new Date(last.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const bars = last.dims
+      .map(
+        (d) => `<div class="flex items-center gap-2">
+          <span class="w-24 shrink-0 text-xs font-bold">${esc(DIM_LABELS[d.dim] ?? d.dim)}</span>
+          <span class="h-2 flex-1 border border-hair bg-paper-2"><span class="block h-full ${d.level === 'strong' ? 'bg-primary' : d.level === 'ok' ? 'bg-accent' : 'bg-danger'}" style="width:${d.score}%"></span></span>
+          <span class="w-20 shrink-0 text-right text-xs tabular-nums text-muted">${d.score} · ${esc(LEVEL_LABELS[d.level] ?? d.level)}</span>
+        </div>`,
+      )
+      .join('');
+    const start = last.start
+      ? `<p class="mt-2 text-sm">上次测于 ${esc(when)}。建议起点：<b class="font-extrabold">从第 ${esc(layerOrdinal(last.start.layerId))} 层开始</b> —— <a class="font-bold underline" href="/node.html?id=${encodeURIComponent(last.start.nodeId)}">${esc(last.start.nodeTitle)}</a></p>`
+      : `<p class="mt-2 text-sm">上次测于 ${esc(when)}。</p>`;
+    box.innerHTML = `<div class="flex flex-col gap-1.5">${bars}</div>${start}`;
+  } catch (err) {
+    box.innerHTML = `<p class="text-sm text-danger">读取失败：${esc(err.message)}</p>`;
+  }
+}
+
+function layerOrdinal(id) {
+  return state.map?.layers?.find((l) => l.id === id)?.ordinal ?? '?';
+}
+
+/**
+ * 五层交付物：每层学完手里多出什么。数据取计划里每个节点的 deliverable
+ * （课程文件 task.deliverable 的搬运），按层归拢 —— 另写一份清单，早晚与课程内容对不上。
+ */
+async function loadDeliverables() {
+  const list = $('#deliverables-list');
+  if (!list) return;
+  try {
+    const res = await fetch('/api/plan?view=all&hours=1.5');
+    const plan = await res.json();
+    if (!res.ok) throw new Error(plan.error ?? `HTTP ${res.status}`);
+    const byLayer = new Map();
+    for (const n of plan.days.flatMap((d) => d.nodes)) {
+      if (!n.deliverable) continue;
+      if (!byLayer.has(n.layer_id)) byLayer.set(n.layer_id, []);
+      byLayer.get(n.layer_id).push(n);
+    }
+    const layers = (state.map?.layers ?? []).filter((l) => byLayer.has(l.id));
+    const total = [...byLayer.values()].reduce((a, b) => a + b.length, 0);
+    $('#deliverables-summary').textContent = `${byLayer.size} 层 · ${total} 项成果（取每节课里写的产出）`;
+    list.innerHTML = layers
+      .map((l) => {
+        const items = byLayer.get(l.id);
+        return `<details class="border-2 border-ink bg-white shadow-hard-sm">
+          <summary class="flex cursor-pointer flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2">
+            <span class="text-sm font-extrabold">L${l.ordinal} ${esc(l.title)}</span>
+            <span class="text-xs text-muted">${items.length} 项</span>
+            <span class="ml-auto text-xs text-ink-soft">出口产物 · ${esc(l.exit_artifact)}</span>
+          </summary>
+          <ul class="border-t-2 border-ink px-4 py-2 text-sm">
+            ${items
+              .map(
+                (n) =>
+                  `<li class="flex gap-2 py-1"><span class="shrink-0 text-muted">·</span><a class="shrink-0 font-bold underline" href="/node.html?id=${encodeURIComponent(n.id)}">${esc(n.title)}</a><span class="min-w-0 flex-1 text-ink-soft">${esc(n.deliverable)}</span></li>`,
+              )
+              .join('')}
+          </ul>
+        </details>`;
+      })
+      .join('');
+  } catch (err) {
+    list.innerHTML = `<p class="text-sm text-danger">读取失败：${esc(err.message)}</p>`;
+  }
+}
+
 (async function main() {
   // 先绑事件再加载数据：这样即使首屏请求失败，视图切换、同步按钮、过时抽屉、重试都还是活的。
   bindEvents();
@@ -611,6 +712,9 @@ async function loadDue() {
   // 否则「面板里到底写了什么」永远只有人肉点过才算测过。
   if (params.get('freshness') === '1') await toggleWiki();
   await reloadWeeks();
+  // 自测与交付物只读本地库，各自失败不拖垮别的块
+  await loadSelfTest();
+  await loadDeliverables();
   try {
     await loadDue();
   } catch (err) {

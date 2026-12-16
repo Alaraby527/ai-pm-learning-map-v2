@@ -9,7 +9,17 @@ import { LAYERS } from './seed/layers.mjs';
 import { NODES, DEPS } from './seed/nodes.mjs';
 import { RESOURCES, NODE_RESOURCES, VERIFIED_AT } from './seed/resources.mjs';
 import { loadLessons } from './seed/lessons.mjs';
-import { isStale, viewRange, VIEW_DEFAULT, wikiSectionLabel, wikiDirLabel, JUDGE_DEFAULTS, INTERVIEW_SECTION } from '../../packages/contracts/index.mjs';
+import {
+  isStale,
+  viewRange,
+  VIEW_DEFAULT,
+  wikiSectionLabel,
+  wikiDirLabel,
+  JUDGE_DEFAULTS,
+  INTERVIEW_SECTION,
+  SELF_TEST_DIMENSIONS,
+  selfTestLevel,
+} from '../../packages/contracts/index.mjs';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS layers (
@@ -202,6 +212,17 @@ CREATE TABLE IF NOT EXISTS review_log (
   at TEXT NOT NULL
 );
 
+-- 能力自测：一次测评每个维度一行，同一批行共享 at。没有「第几次」这种列 ——
+-- 「最近一次」就是 at 最大的那批，多余的编号会在删记录时错位。
+CREATE TABLE IF NOT EXISTS self_test (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  dimension TEXT NOT NULL,
+  score INTEGER NOT NULL CHECK (score >= 0 AND score <= 100),
+  level TEXT NOT NULL CHECK (level IN ('weak','ok','strong')),
+  at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_self_test_at ON self_test(at);
 CREATE INDEX IF NOT EXISTS idx_nodes_layer ON nodes(layer_id);
 CREATE INDEX IF NOT EXISTS idx_deps_next ON node_deps(next_id);
 CREATE INDEX IF NOT EXISTS idx_candidates_verdict ON candidates(verdict);
@@ -1730,4 +1751,62 @@ export function linkWikiDocs(db, map, notes = {}) {
 /** 幂等地建好知识库两张表（导入脚本在直接写表之前先调它）。 */
 export function ensureWikiTables(db) {
   ensureWiki(db);
+}
+
+// ── 能力自测 ────────────────────────────────────────────────
+/**
+ * 存一次测评。五个维度一批写入，共用同一个 `at` —— 「最近一次」靠它来认，
+ * 不靠自增 id 的批次推断（中间删过行就会错位）。
+ */
+export function saveSelfTest(db, scores, { now = new Date() } = {}) {
+  const at = now.toISOString();
+  const ins = db.prepare('INSERT INTO self_test (dimension, score, level, at) VALUES (?,?,?,?)');
+  db.exec('BEGIN');
+  try {
+    for (const dim of SELF_TEST_DIMENSIONS) {
+      const score = Math.max(0, Math.min(100, Math.round(Number(scores?.[dim] ?? 0))));
+      ins.run(dim, score, selfTestLevel(score), at);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return at;
+}
+
+/** 最近一次测评的五维得分；一次都没测过返回 null。 */
+export function lastSelfTest(db) {
+  const at = db.prepare('SELECT MAX(at) AS at FROM self_test').get()?.at;
+  if (!at) return null;
+  const rows = db.prepare('SELECT dimension, score, level FROM self_test WHERE at = ?').all(at);
+  const byDim = new Map(rows.map((r) => [r.dimension, r]));
+  return {
+    at,
+    dims: SELF_TEST_DIMENSIONS.filter((d) => byDim.has(d)).map((d) => ({
+      dim: d,
+      score: byDim.get(d).score,
+      level: byDim.get(d).level,
+    })),
+  };
+}
+
+/**
+ * 每个节点「学完手里该多出什么」。取自课程文件的 `task.deliverable`，
+ * 计划行要用它 —— 只写节点名和分钟数，看不出今天到底要产出什么。
+ */
+export function deliverableByNode(db) {
+  const rows = db.prepare('SELECT node_id, task_json FROM node_lessons').all();
+  const out = new Map();
+  for (const r of rows) {
+    let task = {};
+    try {
+      task = JSON.parse(r.task_json) ?? {};
+    } catch {
+      task = {};
+    }
+    const text = String(task.deliverable ?? task.goal ?? '').trim();
+    if (text) out.set(r.node_id, text);
+  }
+  return out;
 }

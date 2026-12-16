@@ -200,7 +200,7 @@ export async function runDiscovery(db, client, { now = new Date(), perPage = 10,
       const reason = explain(repo, score, now);
       const id = insertCandidate(
         db,
-        { full_name: repo.full_name, stars: repo.stars, pushed_at: repo.pushed_at, score, verdict, reason },
+        { full_name: repo.full_name, stars: repo.stars, pushed_at: repo.pushed_at, score, verdict, reason, description: repo.description, topics: repo.topics },
         { now }
       );
       if (id) inserted += 1;

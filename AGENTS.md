@@ -160,3 +160,13 @@
   - **高亮取「最后一条已滚过表头下沿的标题」，不用 IntersectionObserver**：长标题（两行）与短标题交替时，「谁在视野里」会给出来回跳的答案，「哪条线在上面」只有一个答案
   - 验收 `layerWikiNav()` 里**静态读源码只能证明「接线在」，证明「真的画出来了」必须跑一次浏览器**（`browserDom()` 取执行完 JS 的 DOM）—— 这条对任何客户端现算的东西都成立
 - **验收脚本的 HTTP 客户端只对 GET 重试一次**（2026-12-10）：`scripts/verify-acceptance.mjs` 里的 `get()` 遇到底层连接失败会重试一次，别当成冗余代码删掉。它跑几分钟且中途要起无头浏览器（好几秒不发请求），偶发「这一层整体抛出异常 / fetch failed」；实测两次里挂一次。**闸门一旦 flaky，红绿就不再是信号** —— 一次假红会让人开始不信这个脚本。注意：只重试幂等的 GET，`POST /api/wiki/pull` 那种会改数据的绝不重试；同时 `layer()` 会把 `err.cause` 链一起打出来（只打 `fetch failed` 等于没报，看不出该修哪）
+
+- **能力自测 + 计划产出 + 真题四档色阶**（2026-12-16 用户要求「全部一起做吧」）：
+  - 自测 15 题（`apps/api/seed/self-test.mjs`，五维各 3 题，**选项从外行到内行排序，选第几个就记几分 0–3**；调换选项顺序等于改分）
+  - 契约全部在 `packages/contracts/index.mjs`：`SELF_TEST_DIMENSIONS` / `SELF_TEST_DIM_LABELS` / `SELF_TEST_DIM_LAYER`（ethics 不挂层）/ `selfTestLevel` / `selfTestStart` / `validateSelfTestPayload`
+  - 库表 `self_test(id, dimension, score, level, at)`：一次交卷五维共享同一 `at`（事务），`lastSelfTest` 取 `MAX(at)` 那一批
+  - 接口 `GET/POST /api/self-test`：缺一题或下标越界一律 400，不许拿 0 分顶替
+  - 页面 `/self-test.html`（脚本 `/selftest.js` — **不能叫 `self-test.js`**：`node --test` 会把 `*-test.js` 当测试文件跑）
+  - 计划与周表的每个节点带 `deliverable`（搬运 `node_lessons.task_json` 的 `task.deliverable || task.goal`）：**空串允许、缺字段契约判错**；两处逐字一致由验收盯
+  - 地图四档色阶：`.node.hot-3`（命中 ≥5）/`hot-2`（3–4）/`hot-1`（1–2）/无（0）；元节点（`INTERVIEW_META_NODES`）不上色；判定统一走 `apps/web/index.js` 的 `hotLevel()`；图例写在 `index.html` 的 `#hot-legent`
+  - 发现任务的候选必须带 `description` 与 `topics` 落库（`apps/api/sync.mjs` 的 `insertCandidate` 之前漏了这两个字段，旧行靠 `scripts/refresh-candidates.mjs --write` 补一次）

@@ -187,6 +187,8 @@
   .plan-item .t { @apply font-bold; }
   .plan-item .w { @apply mt-0.5 text-xs text-muted; }
   .plan-item .m { @apply ml-auto shrink-0 text-xs font-bold text-muted tabular-nums; }
+  /* 计划行上的「产出」：这一天学完手里该多出什么。比时长更能决定要不要今天做。 */
+  .plan-item .dlv { @apply mt-0.5 text-xs font-bold text-primary; }
 
   /* 面试真题：不再是独立页，就长在节点页里，地图上只负责「标出来 + 跳过去」 */
   /* 地图卡片上的「面试题 N 道」——是链接，颜色要跟普通 meta 区分开 */
@@ -194,7 +196,11 @@
   /* 计划行上的「真题 N」：说明这一天的含金量。顺序不受它影响。 */
   .iv-chip { @apply shrink-0 border-2 border-ink bg-white px-1.5 text-[11px] font-bold tabular-nums hover:bg-paper-2; }
   /* 命中 ≥6 道的节点：整张卡描一道色边。「重点 highlight 一下」就是这一条。 */
-  .node.iv-hot { @apply border-primary shadow-[4px_4px_0_0_var(--color-primary)]; }
+  /* 四档色阶：被真题问到的次数决定卡片的边与影。档位写在一处，图例与 JS 都对齐这里。
+     档位不许多于四档 —— 再多一档，人就分不清 7 次和 9 次有什么区别，只会觉得颜色是随机的。 */
+  .node.hot-3 { @apply border-primary shadow-[4px_4px_0_0_var(--color-primary)]; }
+  .node.hot-2 { @apply border-warn bg-warn-bg; }
+  .node.hot-1 { @apply border-success; }
   .badge-iv { @apply border-ink bg-ink text-white; }
 
   /* 真题的参考答案是原文 HTML（表格、列表都有），得单独一套排版 */

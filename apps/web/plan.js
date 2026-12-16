@@ -52,6 +52,7 @@ function render(plan) {
             <div>
               <div class="t"><a href="/node.html?id=${encodeURIComponent(n.id)}">${esc(n.title)}</a></div>
               <div class="w">${esc(n.why)}</div>
+              ${n.deliverable ? `<div class="dlv">产出 · ${esc(n.deliverable)}</div>` : ''}
             </div>
             <span class="m">${n.est_minutes}′</span>
             ${n.interviewHits > 0 ? `<a class="iv-chip" href="/node.html?id=${encodeURIComponent(n.id)}#interview" title="这一节点被面试真题问到过 ${n.interviewHits} 次">真题 ${n.interviewHits}</a>` : ''}
