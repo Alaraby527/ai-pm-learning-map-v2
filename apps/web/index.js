@@ -41,6 +41,80 @@ const esc = (s) =>
 // 免得首页说「第 1–2 层」而计划页说「前 2 层」，同一件事两个说法。
 const viewScope = (v) => VIEW_SCOPE[v] ?? VIEW_SCOPE[VIEW_DEFAULT];
 
+// 首页分区：一屏一件事。默认只露「今天干什么」，其余按需切 ——
+// 全部摊开是一条无限下滑的长卷轴，人只会不知道从哪看起。
+const HOME_TABS = ['today', 'path', 'map', 'plan', 'more'];
+
+function showHomeTab(name, write = true) {
+  const tab = HOME_TABS.includes(name) ? name : HOME_TABS[0];
+  state.homeTab = tab;
+  for (const el of document.querySelectorAll('[data-tab]')) {
+    const inTab = el.dataset.tab === tab;
+    // 面板（过时资源、知识库核对）自己管开合：切走时记住它当时是开是关，
+    // 切回来照原样。否则「关掉的面板换个分区就自己弹开」。
+    if (el.hasAttribute('data-selfhide')) {
+      if (!inTab) el.dataset.selfhidden = el.hidden ? '1' : '0';
+      el.hidden = !inTab || el.dataset.selfhidden !== '0';
+    } else {
+      el.hidden = !inTab;
+    }
+  }
+  for (const b of document.querySelectorAll('[data-tab-btn]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.tabBtn === tab));
+  }
+  if (write) {
+    const url = new URL(location.href);
+    url.searchParams.set('tab', tab);
+    history.replaceState(null, '', url);
+  }
+}
+
+// 「今天」只回答一个问题：现在该做什么。答案不是一张清单，是一个节点。
+async function loadToday() {
+  const box = $('#today-main');
+  const hint = $('#today-hint');
+  if (!box) return;
+  let data;
+  try {
+    const res = await fetch('/api/path');
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  } catch (err) {
+    box.innerHTML = `<p class="text-sm text-danger">${esc(err.message)}</p>`;
+    return;
+  }
+  if (data.needProfile) {
+    hint.textContent = '还没填过方向';
+    box.innerHTML = `<p class="text-sm text-ink-soft">先说三件事（岗位 · 方向 · 认知根），才排得出「下一步」。大约 30 秒。</p>
+      <button class="mt-3 border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="today-gopath">去填方向</button>`;
+    $('#today-gopath').addEventListener('click', () => showHomeTab('path'));
+    return;
+  }
+  const byId = new Map();
+  for (const l of state.map?.layers ?? []) {
+    for (const n of l.nodes) byId.set(n.id, { ...n, layerTitle: l.title });
+  }
+  const list = data.path ?? [];
+  const must = list.filter((n) => !n.skip);
+  const done = must.filter((n) => byId.get(n.nodeId)?.status === 'done');
+  const next = must.find((n) => byId.get(n.nodeId)?.status !== 'done');
+  hint.textContent = `必修 ${done.length}/${must.length} 已完成`;
+  if (!next) {
+    box.innerHTML = `<p class="text-sm text-ink-soft">必修都学完了。现在只回头复习 —— 上面「今天该复习」里有几个就看几个。</p>`;
+    return;
+  }
+  const meta = byId.get(next.nodeId) ?? {};
+  box.innerHTML = `<article class="border-2 border-ink bg-paper-2 p-4">
+      <p class="text-xs font-bold tracking-wide text-muted uppercase">下一步</p>
+      <h3 class="mt-1 text-xl font-extrabold"><a class="underline" href="/node.html?id=${encodeURIComponent(next.nodeId)}">${esc(next.title)}</a></h3>
+      <p class="mt-1 text-sm text-ink-soft">${esc(next.why)}</p>
+      <p class="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+        <span>${esc(meta.layerTitle ?? '')}</span><span>·</span><span>${esc(next.estMinutes)} 分钟</span>
+      </p>
+      <a class="mt-3 inline-block border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/node.html?id=${encodeURIComponent(next.nodeId)}">开始学这一节</a>
+    </article>`;
+}
+
 function renderStats(stats, syncedAt) {
   $('#s-nodes').textContent = stats.nodeCount;
   $('#s-res').textContent = stats.resourceCount;
@@ -434,6 +508,14 @@ async function setProgress(nodeId, status) {
 }
 
 function bindEvents() {
+  // 首页分区切换：只换 hidden，不动 DOM、不删 id —— 验收脚本按 id 对账的那套照旧走。
+  const tabs = $('#home-tabs');
+  if (tabs) {
+    tabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tab-btn]');
+      if (btn) showHomeTab(btn.dataset.tabBtn);
+    });
+  }
   document.querySelectorAll('[data-view]').forEach((btn) => {
     btn.setAttribute('aria-pressed', String(btn.dataset.view === state.view));
     btn.addEventListener('click', async () => {
@@ -805,6 +887,7 @@ async function loadProfile() {
         return;
       }
       await loadProfile();
+      await loadToday();
     };
     $('#pf-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -833,6 +916,7 @@ async function loadProfile() {
         return;
       }
       await loadProfile();
+      await loadToday();
     });
     return;
   }
@@ -887,6 +971,7 @@ async function loadProfile() {
   // 先绑事件再加载数据：这样即使首屏请求失败，视图切换、同步按钮、过时抽屉、重试都还是活的。
   bindEvents();
   const params = new URLSearchParams(location.search);
+  showHomeTab(params.get('tab') ?? HOME_TABS[0], false);
   try {
     await loadMap();
     if (params.get('stale') === '1') await toggleStale();
@@ -903,6 +988,7 @@ async function loadProfile() {
   // 自测与交付物只读本地库，各自失败不拖垮别的块
   await loadSelfTest();
   await loadProfile();
+  await loadToday();
   await loadDeliverables();
   try {
     await loadDue();

@@ -185,3 +185,11 @@
     - 表单里必须有两个出口：`#pf-infer`「按我的情况推一个」（只预勾选，仍要人点提交）与 `#pf-default`「先按默认存下来」
     - 推的理由来自 `inferDirection()`（`packages/contracts/index.mjs`）：没自测 → `basis='default'` 退回 app/应用层；有自测 → 六维能力与各类岗位目标的 L1 距离取最近者，技术到 3 级时应用 PM 的方向抬到 Agent
     - **建议接口 `POST /api/profile/infer` 绝不落库**，落库必须由人确认；确认过的记 `source='chosen'`，按默认存的记 `source='inferred'`，页面必须显示「（推测，随时可改）」—— 把推的当成选的，后面所有推荐都失去解释力
+
+- **首页是分区的，不是一条长卷轴**（2026-12-17 用户原话：「整体界面呈现逻辑也不太行，全部堆出来然后我无限往下滑，你没有做界面的设计」）：
+  - 首屏只答一个问题：「现在该做什么」——`#today-block` 给**一个节点**（下一步，带为什么），不是一张清单
+  - 五个分区靠 `data-tab` 分：`today`（今天：`#today-block` + `#due-block`）/ `path`（`#profile-block`）/ `map`（视图切换 + 图例 + 范围说明 + `#map`）/ `plan`（`#weeks-block` + `#deliverables-block`）/ `more`（统计卡 + `#self-test-block` + 两个抽屉 + 计划/候选/同步三个按钮）
+  - **切换只改 `hidden`，不删 id、不挪块**：验收脚本与契约都在按 id 对账；把块搬走或改名，等于把一层对账拆掉
+  - `?tab=<分区>` 可直达；点标签会写回地址栏（可分享/可后退），与 `?view=` 互不干扰
+  - 抽屉（`#stale-panel`、`#wiki-panel`）带 `data-selfhide`：**自己管开合**，切走时记住开合、切回来照原样；没有这条，关掉的面板换个分区就自己弹开
+  - 「今天」的下一步取自 `GET /api/path` 的第一个非 `skip` 且不是 `done` 的节点；**没填画像时只能先给入口**（`#today-gopath` → 切到 `path` 分区），不许编一个「通用第一步」

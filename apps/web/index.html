@@ -33,7 +33,7 @@
     <p class="mt-3 max-w-2xl text-ink-soft">五层能力、<b class="font-extrabold">{{nodeCount}}</b> 个学习节点，按依赖关系排出你明天该学什么。资源全部来自 GitHub，每天自动刷新 star 与活跃度——过期的东西会被标出来，而不是悄悄留在那里。</p>
 
     <!-- 统计块照 HyperUI 的 application/stats，改成方形描边 + 硬阴影 -->
-    <div class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div class="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-tab="more">
       <article class="border-2 border-ink bg-white p-4 shadow-hard-sm">
         <p class="text-xs font-bold tracking-wide text-muted uppercase">学习节点</p>
         <p class="mt-1 text-3xl font-extrabold tabular-nums" id="s-nodes">{{nodeCount}}</p>
@@ -71,7 +71,28 @@
 
 <main class="mx-auto max-w-5xl px-6 pb-16">
 
-  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="profile-block">
+  <!-- 首页分区：一屏一件事。roadmap.sh 一页只放一张图、Duolingo 首屏只有一个主行动 ——
+       同一个道理：默认只露「今天干什么」，其余按需切。全部摊开就是一条要无限下滑的长卷轴。
+       区块全部还在，只是按 data-tab 收进各页；不删 id，验收脚本照旧对账。 -->
+  <nav class="mt-6 flex flex-wrap items-center gap-1.5" id="home-tabs" role="tablist" aria-label="首页分区">
+    <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="today" aria-pressed="true">今天</button>
+    <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="path" aria-pressed="false">我的路径</button>
+    <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="map" aria-pressed="false">全图</button>
+    <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="plan" aria-pressed="false">推进</button>
+    <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="more" aria-pressed="false">更多</button>
+    <span class="ml-auto text-xs text-muted" id="home-tabs-hint">先做今天该做的，其它按需点开</span>
+  </nav>
+
+  <!-- 今天：只回答一个问题 —— 「现在该做什么」。答案不是一张清单，是一个节点 -->
+  <section class="mt-5 border-2 border-ink bg-white p-5 shadow-hard-sm" id="today-block" data-tab="today">
+    <div class="flex flex-wrap items-baseline gap-3">
+      <h2 class="text-base font-extrabold">现在该做什么</h2>
+      <p class="text-xs text-muted" id="today-hint">正在算…</p>
+    </div>
+    <div class="mt-3" id="today-main"><p class="text-sm text-muted">正在按你的画像排下一步…</p></div>
+  </section>
+
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="profile-block" data-tab="path">
     <div class="flex flex-wrap items-baseline gap-x-3">
       <h2 class="text-base font-extrabold">你的路径</h2>
       <p class="text-xs text-muted" id="profile-summary">正在读取你的方向…</p>
@@ -85,13 +106,13 @@
          按钮文字必须带上「覆盖到第几层」—— 三档是**范围互斥**的，外加一个「全图」把三者合起来。
          少了这几个字，用户点「面试与晋升」却只看到 7 个节点时，会以为内容丢了。
          tests/contracts.test.mjs 盯着这段文字与 VIEW_SCOPE 一致。 -->
-    <div class="inline-flex border-2 border-ink bg-white" role="group" aria-label="选择视图">
+    <div class="inline-flex border-2 border-ink bg-white" role="group" aria-label="选择视图" data-tab="map">
       <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-view="beginner" aria-pressed="false" title="入门 · 第 1–2 层">入门 · 第 1–2 层</button>
       <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-view="advanced" aria-pressed="false" title="进阶 · 第 3–4 层">进阶 · 第 3–4 层</button>
       <button class="border-r border-hair px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-view="career" aria-pressed="false" title="面试与晋升 · 第 5 层">面试与晋升 · 第 5 层</button>
       <button class="px-3 py-1.5 text-sm font-bold aria-pressed:bg-primary aria-pressed:text-white hover:aria-pressed:bg-primary-strong" data-view="all" aria-pressed="true" title="全图 · 全 5 层">全图 · 全 5 层</button>
     </div>
-    <div class="ml-auto flex flex-wrap items-center gap-2">
+    <div class="ml-auto flex flex-wrap items-center gap-2" data-tab="more">
       <a class="border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/plan.html">生成学习计划</a>
       <a class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/candidates.html">待确认候选</a>
       <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="btn-sync">立即同步 GitHub</button>
@@ -99,7 +120,7 @@
   </div>
 
   <!-- 等级图例：地图上的卡按「被面试真题问过几次」上色。有图例才叫得上「按真题往上标」 -->
-  <p class="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted" id="hot-legent">
+  <p class="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted" id="hot-legent" data-tab="map">
     <span class="font-bold text-ink">图例</span>
     <span class="inline-flex items-center gap-1.5"><i class="size-3 border-2 border-ink bg-primary" aria-hidden="true"></i>核心必考（被真题问到 ≥ 5 次）</span>
     <span class="inline-flex items-center gap-1.5"><i class="size-3 border-2 border-ink bg-warn-bg" aria-hidden="true"></i>高频重点（3–4 次）</span>
@@ -107,10 +128,10 @@
     <span class="inline-flex items-center gap-1.5"><i class="size-3 border-2 border-ink bg-white" aria-hidden="true"></i>还没有真题问到</span>
   </p>
 
-  <p class="mt-4 border-2 border-hair bg-white px-3 py-2 text-sm text-ink-soft" id="track-note">五层 48 个节点一次看完。想按顺序学，回到上面三档。</p>
-  <p class="mt-2 border-2 border-hair bg-paper-2 px-3 py-2 text-sm text-ink-soft" id="track-scope">正在统计这一档的节点…</p>
+  <p class="mt-4 border-2 border-hair bg-white px-3 py-2 text-sm text-ink-soft" id="track-note" data-tab="map">五层 48 个节点一次看完。想按顺序学，回到上面三档。</p>
+  <p class="mt-2 border-2 border-hair bg-paper-2 px-3 py-2 text-sm text-ink-soft" id="track-scope" data-tab="map">正在统计这一档的节点…</p>
 
-  <section class="mt-6 border-2 border-warn bg-warn-bg p-5 shadow-hard-sm" id="stale-panel" hidden>
+  <section class="mt-6 border-2 border-warn bg-warn-bg p-5 shadow-hard-sm" id="stale-panel" data-tab="more" data-selfhide hidden>
     <div class="flex items-center gap-3">
       <h2 class="text-base font-extrabold">可能过时的 GitHub 资源</h2>
       <button class="ml-auto border-2 border-ink bg-white px-2 py-1 text-xs font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="stale-close">收起</button>
@@ -120,7 +141,7 @@
   </section>
 
   <!-- 知识库新鲜度：站内原文和上游知识库比差在哪。和资源同步是两条独立的线，各有各的节奏 -->
-  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="wiki-panel" hidden>
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="wiki-panel" data-tab="more" data-selfhide hidden>
     <div class="flex flex-wrap items-center gap-3">
       <h2 class="text-base font-extrabold">站内原文与上游的差别</h2>
       <p class="text-xs text-muted" id="wiki-summary">正在核对…</p>
@@ -131,7 +152,7 @@
   </section>
 
   <!-- 能力自测：入口诊断。只回答一个问题「该从哪一层开始」 -->
-  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="self-test-block">
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="self-test-block" data-tab="more">
     <div class="flex flex-wrap items-center gap-3">
       <h2 class="text-base font-extrabold">能力自测</h2>
       <p class="text-xs text-muted">15 道判断题 · 约 8 分钟 · 五维能力画像</p>
@@ -141,7 +162,7 @@
   </section>
 
   <!-- 层交付物：每一层学完，你手里该多出什么 -->
-  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="deliverables-block">
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="deliverables-block" data-tab="plan">
     <div class="flex flex-wrap items-center gap-3">
       <h2 class="text-base font-extrabold">五层学完，你手里该有的东西</h2>
       <p class="text-xs text-muted" id="deliverables-summary">…</p>
@@ -150,7 +171,7 @@
   </section>
 
   <!-- 往前看：这一周该推进到哪。和下面的复习队列是两条轴，刻意分成两块，不合并成一个「今日任务」 -->
-  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="weeks-block">
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="weeks-block" data-tab="plan">
     <div class="flex flex-wrap items-center gap-3">
       <h2 class="text-base font-extrabold">学习推进表</h2>
       <p class="text-xs text-muted" id="weeks-summary">正在按你能投入的时间排…</p>
@@ -175,7 +196,7 @@
   </section>
 
   <!-- 往回看：学过的东西什么时候该回炉。跨节点混排，不按层也不按顺序 -->
-  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="due-block">
+  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="due-block" data-tab="today">
     <div class="flex flex-wrap items-baseline gap-3">
       <h2 class="text-base font-extrabold">今天该复习 <span class="border-2 border-ink bg-accent px-1.5 text-sm font-bold tabular-nums" id="due-count">…</span> 个</h2>
       <span class="ml-auto text-xs text-muted">先复习，再学新的 —— 排队顺序按「多久没见过它」算</span>
@@ -183,7 +204,7 @@
     <div class="mt-3" id="due-list"><p class="py-2 text-sm text-muted">正在读取复习队列…</p></div>
   </section>
 
-  <div id="map"><p class="flex items-center gap-2 py-4 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在加载地图…</p></div>
+  <div id="map" data-tab="map"><p class="flex items-center gap-2 py-4 text-sm text-muted"><span class="inline-block size-4 animate-spin rounded-full border-2 border-hair border-t-ink"></span>正在加载地图…</p></div>
 </main>
 
 <footer class="bg-ink text-center text-xs text-[#c9d0e3]">
