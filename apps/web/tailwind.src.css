@@ -210,7 +210,10 @@
 
   /* ---------------- 课程（节点页七段） ---------------- */
   .note.warn { @apply border-warn bg-warn-bg text-warn; }
-  .block { @apply mt-8; }
+  /* 课程里的「段」：与 Tailwind 的 display:block 工具类同名会互相污染 ——
+     以前 .block 被打上 margin-top:32px，所有用 class="block" 的地方（自测进度条、
+     设置页 label、错题卡）都被顶下去一截。段落的类名改用 lesson-block。 */
+  .lesson-block { @apply mt-8; }
   .card { @apply border-2 border-ink bg-white p-4 shadow-hard-sm; }
   .concept { @apply mt-3 border-2 border-ink bg-white p-4 shadow-hard-sm; }
   .concept-head { @apply flex items-baseline gap-2; }
@@ -522,5 +525,15 @@
   /* 窄屏不出大纲：一栏都挤不下，标题就在正文里，滚动即见 */
   @media (max-width: 1023.98px) {
     .wiki-toc { display: none; }
+  }
+
+  /* ---------------- 共用页头导航：窄屏必须换行（2026-12-17） ----------------
+   * index/node/plan/wiki/wrong 等页面共用同一套页头工具类。七个入口排一行会把
+   * 整页撑到 700px 以上，手机（390px）上左右都能拖出一截白边。
+   */
+  @media (max-width: 900px) {
+    header.sticky > div { flex-wrap: wrap; gap: 8px; padding: 8px 14px; }
+    header.sticky nav { width: 100%; margin-left: 0; flex-wrap: wrap; white-space: normal; gap: 2px; }
+    header.sticky nav a { padding: 5px 9px; font-size: 12px; }
   }
 }

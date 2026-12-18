@@ -946,7 +946,10 @@ export function recordQuizAttempt(db, nodeId, ordinal, chosen, { now = new Date(
     correct,
     now.toISOString()
   );
-  return { nodeId, ordinal, chosen, correct: correct === 1, answer: item.answer };
+  // 答错也把节点排回今天的复习队列 —— 客观题、问答题、面试真题三条入口都得接上这一根线，
+  // 否则「错题」只进错题本，复习队列却照原来的节奏走。
+  const review = correct === 1 ? null : markNodeForReview(db, nodeId, { now });
+  return { nodeId, ordinal, chosen, correct: correct === 1, answer: item.answer, review };
 }
 
 /** 错题本：只列各节点最后作答为错、且此后没答对过的题。 */
@@ -1101,7 +1104,7 @@ export function recordQuestionAttempt(db, nodeId, ordinal, text, hit, { now = ne
     .prepare('SELECT key_points FROM node_questions WHERE node_id = ? AND ordinal = ?')
     .get(nodeId, ordinal);
   if (!item) throw new Error(`这个节点没有第 ${ordinal} 道问答题：${nodeId}`);
-  if (typeof text !== 'string') throw new Error('作答必须是一段文字：text');
+  if (typeof text !== 'string' || !text.trim()) throw new Error('先写下你的回答，再对要点：text 不能为空');
   const total = parseJson(item.key_points, []).length;
   const clean = [...new Set((Array.isArray(hit) ? hit : []).map(Number))].sort((a, b) => a - b);
   for (const i of clean) {
@@ -1272,7 +1275,9 @@ export function markNodeForReview(db, nodeId, { now = new Date() } = {}) {
   ensureReviewCard(db, nodeId, { now });
   const card = getReviewCard(db, nodeId);
   const today = todayStr(now);
-  if (card.dueAt.slice(0, 10) <= today) return { ...card, alreadyDue: true };
+  // 新卡 / 从没进过队列的卡（reps === 0）不能算「本来就在队列里」：
+  // 首页只列 reps > 0 的卡，若在这里提前返回，它会被标成 alreadyDue 却永远不出现。
+  if (card.reps > 0 && card.dueAt.slice(0, 10) <= today) return { ...card, alreadyDue: true };
   return { ...gradeReview(db, nodeId, 0, { now }), alreadyDue: false };
 }
 
@@ -1466,7 +1471,7 @@ export function listInterviewQaForDocs(db, docIds) {
 }
 
 /** 记一次真题作答。判读失败也记 —— 事后要能分清「模型判错」与「我答错」。 */
-export function recordInterviewAttempt(db, { docId, text, hit, keyPoints, note, model, error, now = new Date() }) {
+export function recordInterviewAttempt(db, { docId, text, hit, keyPoints, note, model, error, nodeId = null, now = new Date() }) {
   ensureWiki(db);
   db.prepare(
     `INSERT INTO interview_attempt (doc_id,text,hit_json,key_points_json,note,model,error,at) VALUES (?,?,?,?,?,?,?,?)`
@@ -1480,7 +1485,11 @@ export function recordInterviewAttempt(db, { docId, text, hit, keyPoints, note, 
     error ?? null,
     now.toISOString()
   );
-  return lastInterviewAttempt(db, docId);
+  const attempt = lastInterviewAttempt(db, docId);
+  // 漏了要点：若前端告诉了我们是在哪一页练的，就把那个节点排回今天的复习队列。
+  // nodeId 可选 —— 直接调接口的旧脚本不带它也能记，只是不牵动复习卡。
+  const review = attempt?.missed?.length && nodeId ? markNodeForReview(db, nodeId, { now }) : null;
+  return { ...attempt, review };
 }
 
 export function lastInterviewAttempt(db, docId) {
@@ -1670,6 +1679,9 @@ export function searchWikiDocs(db, { q = '', section = '', limit = 30 } = {}) {
       else snippet = clean(String(markdown).replace(/^#+ .*$/gm, ''));
     }
     if (snippet.length > 120) snippet = `${snippet.slice(0, 120)}…`;
+    // 面试真题的正文里带「考察点 / 参考答案」：知识库列表与搜索只给标题与安全提示，
+    // 不把答案片段从侧门漏出去；作答闭环留在节点页的「面试真题」区块。
+    if (rest.section === INTERVIEW_SECTION) snippet = '面试真题原文：请到对应节点先写下你的回答，保存后再看参考答案。';
     return { ...rest, snippet };
   });
 }

@@ -4,7 +4,7 @@
  */
 import { capacityMinutes, viewRange, VIEW_DEFAULT, directionGaps, CAP_LABELS } from '../../packages/contracts/index.mjs';
 // 只读一个派生量（节点被几道真题点到），**不参与排序** —— 顺序仍由依赖决定。
-import { interviewHits, deliverableByNode, nodeCapsMap } from './db.mjs';
+import { interviewHits, deliverableByNode, nodeCapsMap, getProfile, capsForUser } from './db.mjs';
 
 /** Kahn 拓扑排序，同层内按时长从长到短（先啃硬骨头），再按 id 保证确定性。 */
 export function topoSort(nodes, edges, { layerOrdinal = new Map() } = {}) {
@@ -111,6 +111,14 @@ function packSequential(ordered, capacity) {
   return days;
 }
 
+/** 有画像时算一次定制路径；没填过画像返回 null，计划退回普通必修序。 */
+function customPathForPlan(db) {
+  const prof = getProfile(db);
+  if (!prof?.jobType || !prof?.aiDirection) return null;
+  const { caps } = capsForUser(db);
+  return buildCustomPath(db, { jobType: prof.jobType, aiDirection: prof.aiDirection, caps });
+}
+
 /**
  * 取出某个视图（层落在 [min,max] 内的必学节点）的拓扑顺序与依赖表。
  * `buildPlan`（按天）和 `buildWeeks`（按周）都从这里取数 —— 两张表共用同一个顺序，
@@ -129,7 +137,18 @@ function coreOrder(db, min, max) {
   const layerOrdinal = new Map(db.prepare('SELECT id, ordinal FROM layers').all().map((l) => [l.id, l.ordinal]));
 
   // 依赖可能指向本视图之外的节点（例如 optional），这里只保留两端都在集合内的边。
-  const ordered = topoSort(nodes, edges, { layerOrdinal });
+  let ordered = topoSort(nodes, edges, { layerOrdinal });
+  // 有画像时，定制路径就是计划与周表的唯一顺序来源。
+  // 否则首页说「今天学 A」、周表周一排 B，两边都自称权威 —— 这正是审计里的 F01。
+  const custom = customPathForPlan(db);
+  let skipped = new Set();
+  if (custom) {
+    const rank = new Map(custom.path.map((p, i) => [p.nodeId, i]));
+    skipped = new Set(custom.path.filter((p) => p.skip).map((p) => p.nodeId));
+    // 可跳过节点不删，计划必须覆盖全部必学节点（验收 AC「计划覆盖全部必学节点」）；
+    // 只换顺序，并在节点上带 skip 标记，让人在计划/周表里也看得出哪一节可以不学。
+    ordered = ordered.sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
+  }
   const inPlan = new Set(ordered.map((n) => n.id));
 
   const allPrereqs = new Map();
@@ -141,7 +160,7 @@ function coreOrder(db, min, max) {
     [...allPrereqs.entries()].map(([id, ps]) => [id, ps.filter((p) => inPlan.has(p))])
   );
 
-  return { ordered, prereqMap, allPrereqs };
+  return { ordered, prereqMap, allPrereqs, custom: Boolean(custom), skipped };
 }
 
 /**
@@ -151,8 +170,10 @@ export function buildPlan(db, { hours = 1.5, view = VIEW_DEFAULT, now = new Date
   const { min, max } = viewRange(view);
   const capacity = capacityMinutes(hours);
 
-  const { ordered, prereqMap, allPrereqs } = coreOrder(db, min, max);
-  const days = packDays(ordered, capacity, prereqMap);
+  const { ordered, prereqMap, allPrereqs, custom, skipped } = coreOrder(db, min, max);
+  // 有画像时路径是唯一顺序：不再用「填满今天」提前拉节点，否则日计划会
+  // 把路径里的第 4 个提到第 2 个，两边又对不上。纯顺序装天仍然尊重依赖。
+  const days = custom ? packSequential(ordered, capacity) : packDays(ordered, capacity, prereqMap);
 
   const satisfied = new Set();
   const completed = new Set(
@@ -177,6 +198,7 @@ export function buildPlan(db, { hours = 1.5, view = VIEW_DEFAULT, now = new Date
         layer_id: n.layer_id,
         interviewHits: hits.get(n.id) ?? 0,
         deliverable: deliverables.get(n.id) ?? '',
+        skip: skipped.has(n.id),
         prereqs: inTrack,
         prereqsSatisfied: already,
         why: inTrack.length
@@ -199,6 +221,7 @@ export function buildPlan(db, { hours = 1.5, view = VIEW_DEFAULT, now = new Date
     totalMinutes: ordered.reduce((s, n) => s + n.est_minutes, 0),
     nodeCount: ordered.length,
     doneCount: ordered.filter((n) => completed.has(n.id)).length,
+    skippedCount: ordered.filter((n) => skipped.has(n.id)).length,
     days: shaped,
   };
 }
@@ -250,8 +273,8 @@ export function buildWeeks(
   const capacityPerDay = capacityMinutes(hours);
   const capacityPerWeek = capacityPerDay * perWeek;
 
-  const { ordered, prereqMap } = coreOrder(db, min, max);
-  const days = packDays(ordered, capacityPerDay, prereqMap);
+  const { ordered, prereqMap, custom, skipped } = coreOrder(db, min, max);
+  const days = custom ? packSequential(ordered, capacityPerDay) : packDays(ordered, capacityPerDay, prereqMap);
   const hits = interviewHits(db);
   const deliverables = deliverableByNode(db);
 
@@ -285,6 +308,7 @@ export function buildWeeks(
           layer_id: n.layer_id,
           interviewHits: hits.get(n.id) ?? 0,
         deliverable: deliverables.get(n.id) ?? '',
+          skip: skipped.has(n.id),
           layer_title: layerById.get(n.layer_id)?.title ?? n.layer_id,
         };
       })
@@ -336,6 +360,7 @@ export function buildWeeks(
     totalDays: days.length,
     nodeCount: ordered.length,
     doneCount: ordered.filter((n) => done.has(n.id)).length,
+    skippedCount: ordered.filter((n) => skipped.has(n.id)).length,
     totalWeeks: weeks.length,
     meetsTarget: weeks.length <= target,
     currentWeek: weeks.find((w) => w.status === 'current')?.week ?? null,
@@ -366,32 +391,69 @@ export function buildCustomPath(db, { jobType, aiDirection, caps } = {}) {
 
   const nodes = db
     .prepare(
-      `SELECT n.id, n.layer_id, n.title, n.est_minutes
+      `SELECT n.id, n.layer_id, n.title, n.est_minutes, l.title AS layerTitle, l.ordinal AS layerOrdinal
        FROM nodes n JOIN layers l ON l.id = n.layer_id
        WHERE n.depth = 'core'`
     )
     .all();
   const layerOrdinal = new Map(db.prepare('SELECT id, ordinal FROM layers').all().map((l) => [l.id, l.ordinal]));
   const capsMap = nodeCapsMap(db);
+  const edges = db.prepare('SELECT prev_id, next_id FROM node_deps').all();
+  const statusByNode = new Map(db.prepare('SELECT node_id, status FROM progress').all().map((r) => [r.node_id, r.status]));
+
+  const rowsByNode = new Map(
+    nodes.map((n) => [
+      n.id,
+      (capsMap.get(n.id) ?? []).map(([cap, weight]) => {
+        const g = gapByCap.get(cap);
+        const have = g?.have ?? 0;
+        const need = g?.need ?? 0;
+        const gap = g?.gap ?? 0;
+        return { cap, label: CAP_LABELS[cap], weight, have, need, gap, score: weight * gap };
+      }),
+    ])
+  );
+
+  // F06：skip 不能只看节点自身够不够，还要看它是不是某个必修节点的前置。
+  // 从「缺口 > 0」的必修种子沿依赖边反向走一遍闭包：闭包里的节点一律不标 skip。
+  const prevOf = new Map();
+  for (const { prev_id, next_id } of edges) {
+    if (!prevOf.has(next_id)) prevOf.set(next_id, []);
+    prevOf.get(next_id).push(prev_id);
+  }
+  const mustClosure = new Set();
+  const stack = [];
+  for (const [id, rows] of rowsByNode) {
+    if (rows.some((r) => r.gap > 0)) {
+      mustClosure.add(id);
+      stack.push(id);
+    }
+  }
+  while (stack.length) {
+    const id = stack.pop();
+    for (const prev of prevOf.get(id) ?? []) {
+      if (rowsByNode.has(prev) && !mustClosure.has(prev)) {
+        mustClosure.add(prev);
+        stack.push(prev);
+      }
+    }
+  }
 
   const scored = nodes.map((n) => {
-    const rows = (capsMap.get(n.id) ?? []).map(([cap, weight]) => {
-      const g = gapByCap.get(cap);
-      const have = g?.have ?? 0;
-      const need = g?.need ?? 0;
-      const gap = g?.gap ?? 0;
-      return { cap, label: CAP_LABELS[cap], weight, have, need, gap, score: weight * gap };
-    });
+    const rows = rowsByNode.get(n.id) ?? [];
     rows.sort((a, b) => b.score - a.score || a.cap.localeCompare?.(b.cap));
     const top = rows.find((r) => r.score > 0) ?? null;
     const score = top ? top.score : 0;
-    const skip = anyGap && rows.length > 0 && rows.every((r) => r.gap === 0);
+    const skip = anyGap && rows.length > 0 && rows.every((r) => r.gap === 0) && !mustClosure.has(n.id);
     let why = '基础必修，不挂单项能力目标';
     if (top) why = `补「${top.label}」：你现在 ${top.have} 级，目标 ${top.need} 级（权重 ${top.weight}）`;
     else if (skip) why = `${rows.map((r) => `「${r.label}」`).join('')}已够用，可以跳过`;
     return {
       nodeId: n.id,
       layerId: n.layer_id,
+      layerTitle: n.layerTitle,
+      layerOrdinal: n.layerOrdinal,
+      status: statusByNode.get(n.id) ?? 'todo',
       title: n.title,
       estMinutes: n.est_minutes,
       score,
@@ -405,7 +467,6 @@ export function buildCustomPath(db, { jobType, aiDirection, caps } = {}) {
   // 依赖优先的 Kahn：就绪池里取分数最高者，同分退回「层序 → 时长 → id」保证确定性。
   const ids = new Set(scored.map((s) => s.nodeId));
   const byId = new Map(scored.map((s) => [s.nodeId, s]));
-  const edges = db.prepare('SELECT prev_id, next_id FROM node_deps').all();
   const indeg = new Map([...ids].map((id) => [id, 0]));
   const adj = new Map([...ids].map((id) => [id, []]));
   for (const { prev_id, next_id } of edges) {

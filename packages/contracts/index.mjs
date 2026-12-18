@@ -332,7 +332,10 @@ export function capacityMinutes(hours) {
   const h = Number(hours);
   if (!Number.isFinite(h) || h <= 0) throw new Error(`每日时长必须是正数，收到 "${hours}"`);
   if (h > 12) throw new Error(`每日时长不能超过 12 小时，收到 "${hours}"`);
-  return Math.round(h * 60);
+  const minutes = Math.round(h * 60);
+  // 0.001 小时会被四舍五入成 0 分钟：容量 0 会让计划页算出 Infinity 天和 max=0 的进度条。
+  if (minutes < 1) throw new Error('每日时长至少 1 分钟');
+  return minutes;
 }
 
 /**

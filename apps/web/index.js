@@ -84,32 +84,29 @@ async function loadToday() {
     return;
   }
   if (data.needProfile) {
-    hint.textContent = '还没填过方向';
-    box.innerHTML = `<p class="text-sm text-ink-soft">先说三件事（岗位 · 方向 · 认知根），才排得出「下一步」。大约 30 秒。</p>
-      <button class="mt-3 border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="today-gopath">去填方向</button>`;
+    hint.textContent = '还没生成个性化路径';
+    box.innerHTML = `<p class="text-sm text-ink-soft">去个人中心：先花 8 分钟做一次能力自测（可选，也可以跳过），再答三个方向问题，就能排出你的下一步。大约 1 分钟。</p>
+      <button class="mt-3 border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="today-gopath">去个人中心开始</button>`;
     $('#today-gopath').addEventListener('click', () => showHomeTab('path'));
     return;
   }
-  const byId = new Map();
-  for (const l of state.map?.layers ?? []) {
-    for (const n of l.nodes) byId.set(n.id, { ...n, layerTitle: l.title });
-  }
   const list = data.path ?? [];
   const must = list.filter((n) => !n.skip);
-  const done = must.filter((n) => byId.get(n.nodeId)?.status === 'done');
-  const next = must.find((n) => byId.get(n.nodeId)?.status !== 'done');
+  // 状态与层名都跟着 /api/path 的节点走：不能再从 state.map（受当前视图过滤）里查，
+  // 否则「今天」在非全图视图下会把已学完的节点当成没学，或者把别的节点算成已完成。
+  const done = must.filter((n) => n.status === 'done');
+  const next = must.find((n) => n.status !== 'done');
   hint.textContent = `必修 ${done.length}/${must.length} 已完成`;
   if (!next) {
     box.innerHTML = `<p class="text-sm text-ink-soft">必修都学完了。现在只回头复习 —— 上面「今天该复习」里有几个就看几个。</p>`;
     return;
   }
-  const meta = byId.get(next.nodeId) ?? {};
   box.innerHTML = `<article class="border-2 border-ink bg-paper-2 p-4">
       <p class="text-xs font-bold tracking-wide text-muted uppercase">下一步</p>
       <h3 class="mt-1 text-xl font-extrabold"><a class="underline" href="/node.html?id=${encodeURIComponent(next.nodeId)}">${esc(next.title)}</a></h3>
       <p class="mt-1 text-sm text-ink-soft">${esc(next.why)}</p>
       <p class="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
-        <span>${esc(meta.layerTitle ?? '')}</span><span>·</span><span>${esc(next.estMinutes)} 分钟</span>
+        <span>${esc(next.layerTitle ?? '')}</span><span>·</span><span>${esc(next.estMinutes)} 分钟</span>
       </p>
       <a class="mt-3 inline-block border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/node.html?id=${encodeURIComponent(next.nodeId)}">开始学这一节</a>
     </article>`;
@@ -486,6 +483,7 @@ async function reload() {
   showError(null);
   try {
     await loadMap();
+    await loadToday();
   } catch (err) {
     showError(err.message);
     console.error(err);
@@ -505,6 +503,7 @@ async function setProgress(nodeId, status) {
   }
   await loadMap();
   await reloadWeeks();
+  await Promise.allSettled([loadToday(), loadDue()]);
 }
 
 function bindEvents() {
@@ -702,11 +701,12 @@ async function loadDue() {
 
 
 /**
- * 能力自测入口块：只回答「上次测了什么时候、五维各多少、该从哪开始」。
- * 一次都没测过时这里是一句引导，不是一排空条 —— 空条会被读成「五个维度全是 0 分」。
+ * 个人中心里的能力画像卡。
+ * 没测过时只给「开始自测 / 跳过」两个出口 —— 自测是可选的入口第一步，不是门禁；
+ * 测过之后这里只放画像与「重新测一次」，不默认摆出题目。
  */
 async function loadSelfTest() {
-  const box = $('#self-test-last');
+  const box = $('#self-test-card');
   if (!box) return;
   try {
     const res = await fetch('/api/self-test');
@@ -714,8 +714,24 @@ async function loadSelfTest() {
     if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
     const last = data.last;
     if (!last) {
-      box.innerHTML =
-        '<p class="text-sm text-ink-soft">还没测过。15 道题能看到自己在技术、产品、数据、商业、合规五个维度上的位置，以及<b class="font-bold">该从哪一层开始</b>。</p>';
+      box.innerHTML = `<div class="border-2 border-dashed border-hair bg-paper-2 p-4">
+        <div class="flex flex-wrap items-center gap-3">
+          <h3 class="text-base font-extrabold">第一步 · 能力自测（可选）</h3>
+          <span class="border-2 border-ink bg-accent px-1.5 text-[11px] font-bold">15 题 · 约 8 分钟</span>
+        </div>
+        <p class="mt-2 text-sm text-ink-soft">测一下你在技术、产品、数据、商业、合规五个维度上的位置，以及<b class="font-bold">该从哪一层、哪个节点开始</b>。结果会留在这个个人中心。</p>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <a class="border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/self-test.html?onboarding=1">开始自测，测出我的起点</a>
+          <button type="button" class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="self-test-skip">跳过自测，直接填方向</button>
+          <span class="text-xs text-muted">不做也能生成路径，只是区分度低一些。</span>
+        </div>
+      </div>`;
+      const skip = $('#self-test-skip');
+      if (skip) {
+        skip.addEventListener('click', () => {
+          $('#profile-body')?.scrollIntoView({ behavior: 'smooth' });
+        });
+      }
       return;
     }
     const when = new Date(last.at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -729,9 +745,17 @@ async function loadSelfTest() {
       )
       .join('');
     const start = last.start
-      ? `<p class="mt-2 text-sm">上次测于 ${esc(when)}。建议起点：<b class="font-extrabold">从第 ${esc(layerOrdinal(last.start.layerId))} 层开始</b> —— <a class="font-bold underline" href="/node.html?id=${encodeURIComponent(last.start.nodeId)}">${esc(last.start.nodeTitle)}</a></p>`
-      : `<p class="mt-2 text-sm">上次测于 ${esc(when)}。</p>`;
-    box.innerHTML = `<div class="flex flex-col gap-1.5">${bars}</div>${start}`;
+      ? `<p class="mt-3 text-sm">建议起点：<b class="font-extrabold">从第 ${esc(layerOrdinal(last.start.layerId))} 层开始</b> —— <a class="font-bold underline" href="/node.html?id=${encodeURIComponent(last.start.nodeId)}">${esc(last.start.nodeTitle)}</a></p>`
+      : '';
+    box.innerHTML = `<div class="border-2 border-ink bg-paper-2 p-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <h3 class="text-base font-extrabold">你的能力画像</h3>
+        <span class="text-xs text-muted">上次测于 ${esc(when)}</span>
+        <a class="ml-auto border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/self-test.html?retest=1">重新测一次</a>
+      </div>
+      <div class="mt-3 flex flex-col gap-1.5">${bars}</div>${start}
+      <p class="mt-2 text-xs text-muted">不点「重新测一次」就不会重新出题。</p>
+    </div>`;
   } catch (err) {
     box.innerHTML = `<p class="text-sm text-danger">读取失败：${esc(err.message)}</p>`;
   }
@@ -792,8 +816,10 @@ async function loadDeliverables() {
  * 第一次打开时这里是一张表；填过之后是一句话画像 + 排好的前十个节点。
  * 缺口为 0 的节点不删、只在路径里标「可跳过」，因为「全图」还在，人随时能回去看。
  */
-function profileForm(data) {
+function profileForm(data, current = null) {
   const { options = {} } = data;
+  const cur = current ?? {};
+  const editing = Boolean(current);
   const group = (field, legend, keys, labels, summaries, hint) =>
     `<fieldset class="border-2 border-hair p-3">
       <legend class="px-1 text-sm font-extrabold">${esc(legend)}</legend>
@@ -801,7 +827,7 @@ function profileForm(data) {
       <div class="grid gap-2 sm:grid-cols-2">${keys
         .map(
           (k) => `<label class="flex cursor-pointer gap-2 border-2 border-ink bg-white p-2 hover:bg-paper-2">
-            <input class="mt-1 shrink-0" type="radio" name="${esc(field)}" value="${esc(k)}">
+            <input class="mt-1 shrink-0" type="radio" name="${esc(field)}" value="${esc(k)}" ${cur[field] === k ? 'checked' : ''}>
             <span class="min-w-0">
               <span class="block text-sm font-extrabold">${esc(labels[k] ?? k)}</span>
               ${summaries && summaries[k] ? `<span class="mt-0.5 block text-[11px] text-ink-soft">${esc(summaries[k])}</span>` : ''}
@@ -822,39 +848,26 @@ function profileForm(data) {
     <label class="flex flex-wrap items-center gap-2 border-2 border-hair p-3 text-sm">
       <span class="font-extrabold">代码深</span>
       <select class="border-2 border-ink bg-white px-2 py-1 text-sm" id="pf-codeDepth">
-        ${(options.codeDepths ?? []).map((c) => `<option value="${esc(c)}">${esc(CODE_DEPTH_LABELS[c] ?? c)}</option>`).join('')}
+        ${(options.codeDepths ?? []).map((c) => `<option value="${esc(c)}" ${cur.codeDepth === c ? 'selected' : ''}>${esc(CODE_DEPTH_LABELS[c] ?? c)}</option>`).join('')}
       </select>
     </label>
     <div class="flex flex-wrap items-center gap-3">
       <button class="border-2 border-ink bg-primary px-3 py-1.5 text-sm font-extrabold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" type="submit">存下来，排我的路径</button>
+      ${editing ? '<button type="button" id="pf-cancel" class="text-xs font-bold underline">取消</button>' : ''}
       <span class="text-xs text-muted" id="pf-msg"></span>
     </div>
   </form>`;
 }
 
-async function loadProfile() {
-  const body = $('#profile-body');
-  const summary = $('#profile-summary');
-  const editBtn = $('#profile-edit');
-  if (!body) return;
-  let data;
-  try {
-    const res = await fetch('/api/profile');
-    data = await res.json();
-    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-  } catch (err) {
-    summary.textContent = '读取失败';
-    body.innerHTML = `<p class="text-sm text-danger">${esc(err.message)}</p>`;
-    return;
-  }
-  const p = data.profile ?? {};
-  if (!p.jobType) {
-    summary.textContent = '还没填过。先答三题，路径才有依据。';
-    editBtn.hidden = true;
-    body.innerHTML = profileForm(data);
-    // 两个出口：先推一个（预勾选，仍要人点提交），或干脆先按默认存下来。
-    // 推出来的不记成「他选的」—— 「推的」必须能被一眼认出是推的。
-    $('#pf-infer').onclick = async () => {
+/**
+ * 把「推一个 / 按默认存 / 提交 / 取消」四件事绑到当前这份表单上。
+ * 首次填与「改方向」共用这一个函数 —— 编辑分支以前只换了 innerHTML，
+ * 按钮全部没绑事件，看起来像表单坏了。
+ */
+function bindProfileForm(data, { onCancel = null } = {}) {
+  const inferBtn = $('#pf-infer');
+  if (inferBtn) {
+    inferBtn.onclick = async () => {
       const msg = $('#pf-infer-msg');
       msg.textContent = '正在推…';
       const res = await fetch('/api/profile/infer', { method: 'POST' });
@@ -870,11 +883,16 @@ async function loadProfile() {
       };
       pickRadio('jobType', out.jobType);
       pickRadio('aiDirection', out.aiDirection);
-      if (out.basis === 'default') pickRadio('posture', 'unsure');
+      if (out.posture) pickRadio('posture', out.posture);
+      // 推不出来时至少把认知根停在合法的「不确定」，不让提交被一个空项卡住。
+      if (!form.querySelector('input[name="posture"]:checked')) pickRadio('posture', 'unsure');
       msg.textContent = out.reason;
       msg.className = 'text-[11px] text-ink-soft';
     };
-    $('#pf-default').onclick = async () => {
+  }
+  const defaultBtn = $('#pf-default');
+  if (defaultBtn) {
+    defaultBtn.onclick = async () => {
       $('#pf-msg').textContent = '保存中…';
       const res = await fetch('/api/profile', {
         method: 'POST',
@@ -889,7 +907,10 @@ async function loadProfile() {
       await loadProfile();
       await loadToday();
     };
-    $('#pf-form').addEventListener('submit', async (e) => {
+  }
+  const formEl = $('#pf-form');
+  if (formEl) {
+    formEl.addEventListener('submit', async (e) => {
       e.preventDefault();
       const form = e.currentTarget;
       const pick = (n) => form.querySelector(`input[name="${n}"]:checked`)?.value;
@@ -918,7 +939,35 @@ async function loadProfile() {
       await loadProfile();
       await loadToday();
     });
-    return;
+  }
+  const cancel = $('#pf-cancel');
+  if (cancel && onCancel) cancel.onclick = onCancel;
+}
+
+async function loadProfile() {
+  const body = $('#profile-body');
+  const summary = $('#profile-summary');
+  const editBtn = $('#profile-edit');
+  if (!body) return;
+  let data;
+  try {
+    const res = await fetch('/api/profile');
+    data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  } catch (err) {
+    summary.textContent = '读取失败';
+    body.innerHTML = `<p class="text-sm text-danger">${esc(err.message)}</p>`;
+    return null;
+  }
+  const p = data.profile ?? {};
+  if (!p.jobType) {
+    summary.textContent = '还没填方向。先答三题，路径才有依据；自测可选。';
+    editBtn.hidden = true;
+    body.innerHTML = profileForm(data);
+    // 两个出口：先推一个（预勾选，仍要人点提交），或干脆先按默认存下来。
+    // 推出来的不记成「他选的」—— 「推的」必须能被一眼认出是推的。
+    bindProfileForm(data);
+    return p;
   }
 
   const inferred = p.source === 'inferred' ? '（推测，随时可改）' : '';
@@ -927,7 +976,9 @@ async function loadProfile() {
   editBtn.onclick = () => {
     editBtn.onclick = null;
     editBtn.hidden = true;
-    body.innerHTML = profileForm(data);
+    // 改方向要带回原来的选择，否则看起来像「三题又要重答」。
+    body.innerHTML = profileForm(data, p);
+    bindProfileForm(data, { onCancel: () => loadProfile() });
   };
   const gaps = (data.gaps ?? []).filter((g) => g.gap > 0);
   const gapLine = gaps.length
@@ -940,7 +991,7 @@ async function loadProfile() {
     : '<span class="text-xs text-muted">六个能力项都够了 —— 路径只剩必修课。</span>';
   const notTested = data.hasSelfTest
     ? ''
-    : '<p class="mt-2 text-[11px] text-danger">还没做能力自测，现有水平一律按 0 级算。去 <a class="font-bold underline" href="/self-test.html">能力自测</a> 测一次，路径才有区分度。</p>';
+    : '<p class="mt-2 border-2 border-dashed border-hair bg-paper-2 px-3 py-2 text-xs text-ink-soft">还没做能力自测（可选）。现在按 0 级算，路径会比较粗；测一次能把起点和可跳过的节点分开。<a class="font-bold underline" href="/self-test.html?onboarding=1">去测一次</a>，或先这样用。</p>';
   body.innerHTML = `<div class="flex flex-wrap gap-1.5">${gapLine}</div>${notTested}<ol class="mt-3 grid gap-1.5" id="path-list"><li class="text-sm text-muted">正在按缺口排路径…</li></ol>`;
   try {
     const res = await fetch('/api/path');
@@ -949,7 +1000,7 @@ async function loadProfile() {
     const list = out.path ?? [];
     const next = list.filter((n) => !n.skip).slice(0, 10);
     const skipped = list.filter((n) => n.skip).length;
-    summary.textContent += ` · 必修 ${list.length}，可跳过 ${skipped}`;
+    summary.textContent += ` · 必修 ${list.length - skipped}，可跳过 ${skipped}`;
     $('#path-list').innerHTML = next.length
       ? next
           .map(
@@ -965,13 +1016,15 @@ async function loadProfile() {
   } catch (err) {
     $('#path-list').innerHTML = `<li class="text-sm text-danger">${esc(err.message)}</li>`;
   }
+  return p;
 }
 
 (async function main() {
   // 先绑事件再加载数据：这样即使首屏请求失败，视图切换、同步按钮、过时抽屉、重试都还是活的。
   bindEvents();
   const params = new URLSearchParams(location.search);
-  showHomeTab(params.get('tab') ?? HOME_TABS[0], false);
+  const requestedTab = params.get('tab');
+  showHomeTab(requestedTab ?? HOME_TABS[0], false);
   try {
     await loadMap();
     if (params.get('stale') === '1') await toggleStale();
@@ -987,13 +1040,25 @@ async function loadProfile() {
   await reloadWeeks();
   // 自测与交付物只读本地库，各自失败不拖垮别的块
   await loadSelfTest();
-  await loadProfile();
+  const profileData = await loadProfile();
+  // 第一次来、还没填方向：先把人放在个人中心的第一块「能力自测（可选）」上，
+  // 而不是让他先看到一张「今天」卡再自己找入口。已经填过方向的人仍然落在「今天」。
+  if (!requestedTab && !profileData?.jobType) showHomeTab('path', false);
   await loadToday();
   await loadDeliverables();
   try {
-    await loadDue();
+  await loadDue();
   } catch (err) {
     const box = $('#due-list');
     if (box) box.innerHTML = `<p class="py-2 text-sm text-danger">${esc(err.message)}</p>`;
   }
+
+  // 从节点页学完返回时，浏览器往往直接用 bfcache 恢复旧 DOM（进度、队列还是旧的）。
+  // 只刷新「今天」和「到期」两块，不重载整页，也不碰用户正在填的画像表单。
+  const refreshOnReturn = async () => {
+    if (document.visibilityState !== 'visible') return;
+    await Promise.allSettled([loadToday(), loadDue()]);
+  };
+  window.addEventListener('pageshow', (e) => { if (e.persisted) refreshOnReturn(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshOnReturn(); });
 })();

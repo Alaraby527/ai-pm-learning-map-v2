@@ -74,7 +74,7 @@ function interviewCard(z) {
     <div class="qa-head">
       <span class="badge">面试题</span>
       <span class="qa-q">${esc(z.title)}</span>
-      <span class="due-line">${esc(fmtDate(z.at))}</span>
+      <span class="due-line">${day(z.at)}</span>
     </div>
     <div class="qa-body">
       <p class="sub">你当时写的：</p>
@@ -124,15 +124,17 @@ async function main() {
       ? '现在没有错题。'
       : `共 ${body.total} 条：问答题 ${questions.length} 条，客观题 ${quiz.length} 条，面试真题 ${interview.length} 条。`;
 
-  $('#questions').innerHTML = questions.length
-    ? questions.map(questionCard).join('')
-    : empty('问答题这一半是空的 —— 要么还没做过闭卷自测，要么每次都把要点答全了。');
-  $('#interview').innerHTML = interview.length
-    ? interview.map(interviewCard).join('')
-    : '<p class="empty">没有答漏过的面试真题。答过就漏、漏了就进来 —— 这里空着说明真题你都答到了。</p>';
-  $('#quiz').innerHTML = quiz.length
-    ? quiz.map(quizCard).join('')
-    : empty('客观题这一半是空的 —— 要么还没答过，要么最后一轮都答对了。');
+  const paint = (selector, list, card, blank) => {
+    try {
+      $(selector).innerHTML = list.length ? list.map(card).join('') : blank;
+    } catch (err) {
+      // 哪一半取不到都不让整页白屏：坏掉的那一半自己把原因说出来，另外两半照常画。
+      $(selector).innerHTML = `<div class="note">这一半暂时画不出来：${esc(err.message)}</div>`;
+    }
+  };
+  paint('#questions', questions, questionCard, empty('问答题这一半是空的 —— 要么还没做过闭卷自测，要么每次都把要点答全了。'));
+  paint('#interview', interview, interviewCard, '<p class="empty">没有答漏过的面试真题。答过就漏、漏了就进来 —— 这里空着说明真题你都答到了。</p>');
+  paint('#quiz', quiz, quizCard, empty('客观题这一半是空的 —— 要么还没答过，要么最后一轮都答对了。'));
 }
 
 main().catch((err) => {

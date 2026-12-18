@@ -21,12 +21,12 @@ function render(plan) {
     note.textContent = `计划校验未通过：${errors.slice(0, 3).join('；')}`;
   } else {
     note.className = 'note';
-    const ceilDays = Math.ceil(plan.totalMinutes / plan.capacity);
+    const ceilDays = plan.capacity > 0 ? Math.ceil(plan.totalMinutes / plan.capacity) : null;
     // 天数不一定是 ceil(总时长 / 每日时长)：单个节点是 40–90 分钟、按依赖顺序不能拆开，
     // 容量 90 装不下两个 60 分钟的节点，那天就会空出 30 分钟。与其让你自己发现「怎么多出几天」，
     // 不如把差在哪说清楚。
     const packNote =
-      plan.totalDays > ceilDays
+      ceilDays && plan.totalDays > ceilDays
         ? ` 比「总时长 ÷ 每日时长」算出的 ${ceilDays} 天多 ${plan.totalDays - ceilDays} 天——节点是 40–90 分钟的整块、按依赖顺序不能拆开，有些天的容量装不满。`
         : '';
     // 带上层数范围：三档是**范围互斥**的，光写「面试与晋升」会让人以为这里排的是全部 48 个节点。

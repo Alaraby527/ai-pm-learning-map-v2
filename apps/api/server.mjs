@@ -39,6 +39,7 @@ import {
   PROFILE_SOURCES,
   selfTestLevel,
   selfTestStart,
+  INTERVIEW_SECTION,
 } from '../../packages/contracts/index.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -58,6 +59,15 @@ const MIME = {
  */
 function pickView(searchParams) {
   return searchParams.get('view') ?? searchParams.get('track') ?? VIEW_DEFAULT;
+}
+
+/** 拼服务端生成的小段 HTML 时用，避免标题里的符号破坏标签。 */
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
 }
 
 
@@ -305,6 +315,9 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       const body = await readBody(req);
       if (!body.nodeId) return json(res, 400, { error: '缺少 nodeId' });
       if (!Number.isInteger(body.ordinal)) return json(res, 400, { error: '缺少 ordinal（第几道题，从 1 数）' });
+      if (typeof body.text !== 'string' || !body.text.trim()) {
+        return json(res, 400, { error: '先写下你的回答，再对要点 —— 空着交等于直接看答案。' });
+      }
       try {
         return json(res, 200, {
           ok: true,
@@ -325,6 +338,9 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       const body = await readBody(req);
       if (!body.nodeId) return json(res, 400, { error: '缺少 nodeId' });
       if (!Number.isInteger(body.ordinal)) return json(res, 400, { error: '缺少 ordinal（第几道题，从 1 数）' });
+      if (typeof body.text !== 'string' || !body.text.trim()) {
+        return json(res, 400, { error: '先写下你的回答，再让模型判 —— 空着交等于直接看答案。' });
+      }
       const lesson = getLesson(db, body.nodeId);
       const q = (lesson?.questions ?? []).find((x) => x.ordinal === body.ordinal);
       if (!q) return json(res, 404, { error: `这个节点没有第 ${body.ordinal} 道问答题：${body.nodeId}` });
@@ -373,7 +389,9 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
           error: '这篇没有「考察点 / 参考答案」两节，只能读不能判 —— 它是面经或准备方法，不是一道题。',
         });
       }
-      if (typeof body.text !== 'string') return json(res, 400, { error: '缺少 text（你的答案）' });
+      if (typeof body.text !== 'string' || !body.text.trim()) {
+        return json(res, 400, { error: '先写下你的回答，再让模型判 —— 空着交等于直接看答案。' });
+      }
 
       const result = await judgeAnswer({
         config: getJudgeConfig(db),
@@ -382,20 +400,9 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         text: body.text,
       });
 
-      // 自己勾也要落库：否则「我答过了」这件事只在这一次会话里成立，刷新就没了。
-      // unconfigured 例外 —— 那次根本没调模型，记下来会变成一条「模型说：空」的假证据。
-      if (result.state !== 'unconfigured') {
-        recordInterviewAttempt(db, {
-          docId: body.docId,
-          text: body.text,
-          hit: result.covered,
-          keyPoints: qa.keyPoints,
-          note: result.note,
-          model: result.model,
-          error: result.error,
-        });
-      }
-      // 只回判读结果，**不回答案**：答案在 /api/interview/check 那一步才给。
+      // 判完**不落库**：判读只是替他预勾一遍，他还没点「对完了，看答案」。
+      // 在这里落库会让刷新后的页面显示「已作答」，而他从没确认过要点，更没看过答案。
+      // 判读理由由前端带回 /api/interview/check，随确认的那一次一起落库。
       return json(res, 200, { ...result, keyPoints: qa.keyPoints, title: qa.title });
     }
 
@@ -406,16 +413,28 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       if (!Number.isInteger(body.docId)) return json(res, 400, { error: '缺少 docId（哪一道真题）' });
       const qa = getInterviewQa(db, body.docId);
       if (!qa) return json(res, 404, { error: `没有这道真题：${body.docId}` });
+      if (!qa.hasAnswer) {
+        return json(res, 400, { error: '这篇没有「考察点 / 参考答案」两节，只能读不能判。' });
+      }
       if (!Array.isArray(body.hit)) return json(res, 400, { error: '缺少 hit（你勾了哪几条）' });
-      const hit = body.hit.filter((i) => Number.isInteger(i) && i >= 0 && i < qa.keyPoints.length);
-      recordInterviewAttempt(db, {
+      if (typeof body.text !== 'string' || !body.text.trim()) {
+        return json(res, 400, { error: '先写下你的回答，再对要点 —— 空着交等于直接看答案。' });
+      }
+      const hit = [...new Set(body.hit.filter((i) => Number.isInteger(i) && i >= 0 && i < qa.keyPoints.length))].sort(
+        (a, b) => a - b
+      );
+      const nodeId = typeof body.nodeId === 'string' && body.nodeId ? body.nodeId : null;
+      const note = typeof body.note === 'string' ? body.note : null;
+      const model = typeof body.model === 'string' ? body.model : null;
+      const record = recordInterviewAttempt(db, {
         docId: body.docId,
-        text: String(body.text ?? ''),
+        text: body.text,
         hit,
         keyPoints: qa.keyPoints,
-        note: null,
-        model: null,
+        note,
+        model,
         error: null,
+        nodeId,
       });
       return json(res, 200, {
         state: 'ok',
@@ -423,6 +442,28 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
         missed: qa.keyPoints.map((_, i) => i).filter((i) => !hit.includes(i)),
         answerLine: qa.answerLine,
         answerHtml: qa.answerHtml,
+        review: record?.review ?? null,
+      });
+    }
+
+    // 刷新后看回上次作答的答案（只读）：必须真存过一次作答才给，
+    // 且答案只走这个单独接口 —— /api/node 的真题清单仍不带 answerHtml（闭卷契约）。
+    if (pathname === '/api/interview/reveal' && req.method === 'GET') {
+      const docId = Number(searchParams.get('docId'));
+      if (!Number.isInteger(docId)) return json(res, 400, { error: '缺少 docId' });
+      const qa = getInterviewQa(db, docId);
+      if (!qa) return json(res, 404, { error: `没有这道真题：${docId}` });
+      if (!qa.hasAnswer) return json(res, 400, { error: '这篇没有参考答案，只能读原文。' });
+      const attempt = lastInterviewAttempt(db, docId);
+      if (!attempt) return json(res, 403, { error: '先作答并保存，再看答案。' });
+      return json(res, 200, {
+        state: 'ok',
+        answerLine: qa.answerLine,
+        answerHtml: qa.answerHtml,
+        text: attempt.text,
+        hit: attempt.hit,
+        missed: attempt.missed,
+        at: attempt.at,
       });
     }
 
@@ -681,6 +722,19 @@ export function createApp({ dbPath = join(HERE, '..', '..', 'data', 'app.db'), c
       if (!docPath) return json(res, 400, { error: '缺少 path' });
       const doc = getWikiDoc(db, docPath);
       if (!doc) return json(res, 404, { error: `原文不存在：${docPath}` });
+      // 闭卷只靠接口守：面试真题分区在知识库不展开带参考答案的正文。
+      // 想练这道题就沿链接去节点页的「面试真题」作答区，写完保存后才会拿到答案。
+      if (doc.section === INTERVIEW_SECTION) {
+        const links = (doc.nodes ?? [])
+          .map((n) => `<li><a href="/node.html?id=${encodeURIComponent(n.id)}#interview">${escapeHtml(n.title)}</a></li>`)
+          .join('');
+        doc.html =
+          '<div class="note warn"><p><b>这是面试真题原文，知识库不直接展示参考答案。</b></p>' +
+          '<p>为了不让「先写、再判、再看答案」的闭环被绕过，请从下面对应的学习节点进入「面试真题」区块：先写下你的回答，保存后再看参考答案与考察点。</p>' +
+          (links ? `<p>去对应节点作答：</p><ul>${links}</ul>` : '<p>去地图里挂着这道题的节点作答。</p>') +
+          '</div>';
+        doc.gated = true;
+      }
       return json(res, 200, { doc });
     }
 

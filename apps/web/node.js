@@ -24,9 +24,20 @@ function fmtDate(iso) {
   return Number.isNaN(d.getTime()) ? '未知' : d.toLocaleDateString('zh-CN');
 }
 
+/** 复习时间的人话：今天到期的写「今天 23:59」，别让人去比对日期串。 */
+function dueLabel(iso) {
+  if (!iso) return '未知';
+  const d = new Date();
+  const pad = (n) => (`0${n}`).slice(-2);
+  const today = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const [date, time = ''] = String(iso).split('T');
+  if (date === today) return time ? `今天 ${time.slice(0, 5)}` : '今天';
+  return fmtDate(iso);
+}
+
 /** 有标题的分段。第四段起都是「学完就读得懂」的内容，不许出现外链。 */
 function section(title, body, extra = '', id = '') {
-  return `<div class="block"${id ? ` id="${esc(id)}"` : ''}>
+  return `<div class="lesson-block"${id ? ` id="${esc(id)}"` : ''}>
     <div class="section-title">${esc(title)}</div>
     ${extra}
     ${body}
@@ -203,6 +214,7 @@ function renderQuestions(questions, answers = []) {
           <div class="row-actions spaced">
             <button class="btn btn-primary qa-reveal" type="button"${open ? ' hidden' : ''}>写完了，让 AI 判我漏了什么</button>
             <button class="btn qa-self" type="button"${open ? ' hidden' : ''}>不用 AI，我自己勾</button>
+            <button class="btn qa-reveal-last" type="button"${open ? '' : ' hidden'}>看上次的答案（只读）</button>
             <button class="btn qa-redo" type="button"${open ? '' : ' hidden'}>重做这题</button>
             <span class="due-line qa-state">${open ? '这是你上次写的。想重写就点「重做这题」。' : ''}</span>
           </div>
@@ -326,6 +338,20 @@ async function answerQuiz(box, item, nodeId, chosen) {
       const e = await res.json().catch(() => ({}));
       throw new Error(e.error ?? `HTTP ${res.status}`);
     }
+    const body = await res.json().catch(() => ({}));
+    if (body.review) {
+      const verdict = box.querySelector('.quiz-verdict');
+      if (verdict && !verdict.querySelector('.quiz-review')) {
+        verdict.insertAdjacentHTML(
+          'beforeend',
+          ` <span class="sub quiz-review">${
+            body.review.alreadyDue
+              ? '这个节点今天本来就在复习队列里。'
+              : '这个节点已排进今天的复习队列（今天 23:59 回炉）。'
+          }</span>`
+        );
+      }
+    }
   } catch (err) {
     // 界面上的对错已经画出来了，那是我自己算的，仍然有效；存不上只影响错题本，如实说出来。
     box
@@ -361,18 +387,51 @@ async function postJson(url, payload) {
  */
 async function bindQa(selector, flow) {
   for (const box of $$(selector)) {
+    // 只读卡（面经 / 准备方法）没有作答框，不该进入交互绑定。
+    // 以前这里直接取 `.qa-reveal`，第一张只读卡就把整页的后续绑定打断，
+    // 因为它没有 await，异常变成 unhandled rejection，后面的可练卡全都点不动。
+    if (box.dataset.readonly === '1') continue;
     const write = box.querySelector('.qa-write');
     const reveal = box.querySelector('.qa-reveal');
     const self = box.querySelector('.qa-self');
     const redo = box.querySelector('.qa-redo');
+    const lastAnswer = box.querySelector('.qa-reveal-last');
     const check = box.querySelector('.qa-check');
     const answer = box.querySelector('.qa-answer');
     const save = box.querySelector('.qa-save');
     const state = box.querySelector('.qa-state');
     const result = box.querySelector('.qa-result');
     const judgeNote = box.querySelector('.qa-judge-note');
+    if (!write || !reveal || !self || !redo || !check || !answer || !save || !state || !result || !judgeNote) continue;
     const points = () => Array.from(box.querySelectorAll('input[data-point]'));
     const id = flow.idOf(box);
+    let lastJudge = null;
+    // 上一次作答已经存过：保存键先锁住，想再看答案必须走「重做这题」重新写一遍。
+    if (write.readOnly) save.disabled = true;
+
+    // 刷新后仍能看回「上次作答后判出的答案」，但答案只由服务端的单独接口给，
+    // 且必须已经存过一次作答；不把 answerHtml 放进 /api/node 的首屏数据（闭卷契约）。
+    if (lastAnswer) {
+      lastAnswer.addEventListener('click', async () => {
+        lastAnswer.disabled = true;
+        try {
+          const r = await fetch(`/api/interview/reveal?docId=${encodeURIComponent(id)}`);
+          const body = await r.json().catch(() => ({}));
+          if (!r.ok) {
+            state.textContent = body.error ?? `读取失败 HTTP ${r.status}`;
+            return;
+          }
+          answer.innerHTML = `<p class="qa-answer-head">${esc(body.answerLine ?? '')}</p><div class="qa-answer-body">${body.answerHtml ?? ''}</div>`;
+          answer.hidden = false;
+          lastAnswer.hidden = true;
+          state.textContent = '这是上次作答后判出的答案（只读）。想真正再练一遍就点「重做这题」。';
+        } catch (err) {
+          state.textContent = `连不上本站：${err.message}`;
+        } finally {
+          lastAnswer.disabled = false;
+        }
+      });
+    }
 
     /** 打开要点清单。`hint` 是「现在该干什么」的一句话。 */
     const openCheck = (hint) => {
@@ -401,10 +460,12 @@ async function bindQa(selector, flow) {
       try {
         const { ok, status, body } = await flow.judge(id, write.value);
         if (!ok) {
+          lastJudge = null;
           openCheck('判不了，先自己勾。');
           setJudgeNote(`判不了：${body.error ?? status}。先自己勾，不影响后面。`, 'warn');
           return;
         }
+        lastJudge = body.state === 'ok' ? { note: body.note ?? null, model: body.model ?? null } : null;
         if (body.state === 'ok') {
           const covered = new Set(body.covered ?? []);
           for (const c of points()) c.checked = covered.has(Number(c.dataset.point));
@@ -442,6 +503,10 @@ async function bindQa(selector, flow) {
     });
 
     redo.addEventListener('click', () => {
+      lastJudge = null;
+      delete save.dataset.done;
+      save.disabled = false;
+      if (lastAnswer) lastAnswer.hidden = true;
       write.readOnly = false;
       write.value = '';
       for (const c of points()) c.checked = false;
@@ -455,15 +520,16 @@ async function bindQa(selector, flow) {
       redo.hidden = true;
       result.textContent = '';
       setJudgeNote('', '');
-      state.textContent = '重写一遍，写完再让 AI 判（或者自己勾）。';
+      state.textContent = '重写一遍，写完再让 AI 判（或者自己勾）。旧的那次仍留在错题本里，这次答全了才会消失。';
       write.focus();
     });
 
     save.addEventListener('click', async () => {
+      if (save.dataset.done) return;
       const hit = points().flatMap((c, j) => (c.checked ? [j] : []));
       save.disabled = true;
       try {
-        const { ok, status, body } = await flow.save(id, write.value, hit);
+        const { ok, status, body } = await flow.save(id, write.value, hit, lastJudge);
         if (!ok) {
           result.textContent = `存不上：${body.error ?? status}`;
           return;
@@ -472,13 +538,18 @@ async function bindQa(selector, flow) {
         answer.innerHTML = flow.answer(body);
         answer.hidden = false;
         result.textContent = flow.saved(body);
-        state.textContent = '';
+        write.readOnly = true;
+        reveal.hidden = true;
+        self.hidden = true;
+        redo.hidden = false;
+        save.dataset.done = '1';
+        state.textContent = '已保存。要重写就点「重做这题」。';
       } catch (err) {
         // 闭卷的代价：答案要等服务端点头才给。存不上就拿不到，只能让他再点一次。
         answer.hidden = true;
         result.textContent = `这次作答没存上，答案也没拿到（${err.message}）。再点一次「对完了，看答案」。`;
       } finally {
-        save.disabled = false;
+        if (!save.dataset.done) save.disabled = false;
       }
     });
   }
@@ -494,7 +565,13 @@ function bindAnswers(nodeId) {
       `<p class="answer-line"><b>正确答案</b>${esc(body.answerLine ?? '')}</p><p>${esc(body.answer ?? '')}</p>`,
     saved: (body) =>
       body.wrong
-        ? `漏了 ${(body.missed ?? []).length} 条 → 已进错题本，这个节点也排回了今天的复习队列。`
+        ? `漏了 ${(body.missed ?? []).length} 条 → 已进错题本${
+            body.review
+              ? body.review.alreadyDue
+                ? '，这个节点今天本来就在复习队列里'
+                : '，这个节点也排进了今天的复习队列'
+              : ''
+          }。`
         : '要点全答到了，这题过关，不进错题本。',
   });
 }
@@ -505,18 +582,32 @@ function bindAnswers(nodeId) {
  * 与自测题唯一的区别是「答案长什么样」：真题的答案是原文里那一整节参考答案（HTML），
  * 不是一句 a。其余全走同一个内核 —— 两套流程分开写，只会在某天悄悄分叉，不会两边都坏。
  */
-function bindInterviewAnswers() {
+function bindInterviewAnswers(nodeId) {
   return bindQa('.qa[data-doc-id]', {
     idOf: (box) => Number(box.dataset.docId),
     judge: (docId, text) => postJson('/api/interview/answer', { docId, text }),
-    save: (docId, text, hit) => postJson('/api/interview/check', { docId, text, hit }),
+    save: (docId, text, hit, judge) =>
+      postJson('/api/interview/check', {
+        docId,
+        text,
+        hit,
+        nodeId,
+        note: judge?.note ?? null,
+        model: judge?.model ?? null,
+      }),
     answer: (body) =>
       `${
         body.answerLine ? `<p class="answer-line"><b>正确答案</b>${esc(body.answerLine)}</p>` : ''
       }<div class="qa-answer-body">${body.answerHtml ?? ''}</div>`,
     saved: (body) =>
       (body.missed ?? []).length
-        ? `漏了 ${body.missed.length} 条 → 已进错题本，下次它还会出现在这里。`
+        ? `漏了 ${body.missed.length} 条 → 已进错题本，下次它还会出现在这里${
+            body.review
+              ? body.review.alreadyDue
+                ? '；这个节点今天本来就在复习队列里'
+                : '；这个节点也排进了今天的复习队列'
+              : ''
+          }。`
         : '要点全答到了，这道题过关，不进错题本。',
   });
 }
@@ -550,7 +641,7 @@ function renderReview(review) {
       .map((g) => `<button class="btn" data-grade="${g}">${esc(GRADE_LABELS[g])}</button>`)
       .join('')}</div>
     <div class="due-line" id="grade-state">${
-      review ? `当前状态：${esc(REVIEW_STATE_LABELS[review.state] ?? review.state)} / 下次复习：${esc(review.dueAt.slice(0, 10))}` : ''
+      review ? `当前状态：${esc(REVIEW_STATE_LABELS[review.state] ?? review.state)} / 下次复习：${esc(dueLabel(review.dueAt))}` : ''
     }</div>
   </div>`;
 }
@@ -764,6 +855,7 @@ async function main() {
     </div>
     <div class="statuses spaced" id="prog">
       ${STATUSES.map((s) => `<button data-status="${s}" aria-pressed="${s === node.status}">${STATUS_LABELS[s]}</button>`).join('')}
+      <span class="due-line" id="prog-state"></span>
     </div>
     ${renderStaleReview(node, resources)}
     ${lessonHTML}`;
@@ -782,12 +874,13 @@ async function main() {
       return;
     }
     $('#prog').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    $('#prog-state').textContent = '已保存';
   });
 
   bindLesson(node);
   bindQuiz(lesson?.quiz, node.id);
   bindAnswers(node.id);
-  bindInterviewAnswers();
+  bindInterviewAnswers(node.id);
 
   $('#prereqs').innerHTML = prereqs.length
     ? `<h2 class="section-title">先学这些</h2>

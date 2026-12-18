@@ -17,7 +17,7 @@
     <nav class="ml-auto flex items-center gap-1 text-sm font-bold whitespace-nowrap">
       <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/" aria-current="page">地图</a>
       <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/plan.html">学习计划</a>
-      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/self-test.html">能力自测</a>
+      <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/?tab=path">个人中心</a>
       <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/wiki.html">知识库</a>
       <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/wrong.html">错题本</a>
       <a class="px-3 py-1.5 hover:bg-paper-2 aria-[current=page]:bg-primary aria-[current=page]:text-white" href="/candidates.html">候选池</a>
@@ -76,7 +76,7 @@
        区块全部还在，只是按 data-tab 收进各页；不删 id，验收脚本照旧对账。 -->
   <nav class="mt-6 flex flex-wrap items-center gap-1.5" id="home-tabs" role="tablist" aria-label="首页分区">
     <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="today" aria-pressed="true">今天</button>
-    <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="path" aria-pressed="false">我的路径</button>
+    <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="path" aria-pressed="false">个人中心</button>
     <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="map" aria-pressed="false">全图</button>
     <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="plan" aria-pressed="false">推进</button>
     <button class="border-2 border-ink bg-white px-3 py-1.5 text-sm font-bold shadow-hard-sm aria-pressed:bg-primary aria-pressed:text-white" data-tab-btn="more" aria-pressed="false">更多</button>
@@ -94,10 +94,12 @@
 
   <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="profile-block" data-tab="path">
     <div class="flex flex-wrap items-baseline gap-x-3">
-      <h2 class="text-base font-extrabold">你的路径</h2>
+      <h2 class="text-base font-extrabold">个人中心</h2>
       <p class="text-xs text-muted" id="profile-summary">正在读取你的方向…</p>
       <button class="ml-auto border-2 border-ink bg-white px-2 py-1 text-xs font-bold shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" id="profile-edit" hidden>改方向</button>
     </div>
+    <!-- 自测结果只在这里落脚：入口可选择跳过，测完不再占着一个独立的「做题」导航项 -->
+    <div class="mt-3" id="self-test-card"></div>
     <div class="mt-3" id="profile-body"></div>
   </section>
 
@@ -149,16 +151,6 @@
     </div>
     <p class="mt-2 border-2 border-hair bg-paper-2 px-3 py-2 text-sm text-ink-soft">知识库原文来自 <b class="font-bold">archlizheng/AIPM-Wiki</b>（CC BY-NC-SA 4.0）。这里比对的是「站内有多少篇、上游有多少篇」。<b class="font-bold">站内读得到的，才算你的学习材料</b>——上游新写的篇目不会自己跑进来，得按一下「拉进来」。只增不删：上游删掉的篇目只报出来，不会从站内移除，因为你可能正在读它。</p>
     <div id="wiki-body" class="mt-3"></div>
-  </section>
-
-  <!-- 能力自测：入口诊断。只回答一个问题「该从哪一层开始」 -->
-  <section class="mt-6 border-2 border-ink bg-white p-5 shadow-hard-sm" id="self-test-block" data-tab="more">
-    <div class="flex flex-wrap items-center gap-3">
-      <h2 class="text-base font-extrabold">能力自测</h2>
-      <p class="text-xs text-muted">15 道判断题 · 约 8 分钟 · 五维能力画像</p>
-      <a class="ml-auto border-2 border-ink bg-primary px-3 py-1.5 text-sm font-bold text-white shadow-hard-sm hover:translate-x-0.5 hover:translate-y-0.5 hover:shadow-none" href="/self-test.html" id="self-test-go">开始自测</a>
-    </div>
-    <div class="mt-3 text-sm text-ink-soft" id="self-test-last"><p class="muted-row">正在读取上次测评…</p></div>
   </section>
 
   <!-- 层交付物：每一层学完，你手里该多出什么 -->

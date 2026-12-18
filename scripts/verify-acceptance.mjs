@@ -1236,7 +1236,8 @@ async function layerSelfTest() {
     check('page', '元节点不做重点高亮', Boolean(meta) && tierOf(meta[1]) === 0, meta ? meta[1] : '');
     check('page', '首页有「五层学完」交付物清单', /五层学完/.test(home) && /项成果/.test(home));
 
-    const st = await browserDom('/self-test.html', { ready: /data-q=/, budget: 8 });
+    // 默认进来的已测用户看的是结果页；15 道题只在「重测」时摆出来。
+    const st = await browserDom('/self-test.html?retest=1', { ready: /data-q=/, budget: 8 });
     const qCount = (String(st ?? '').match(/data-q="/g) || []).length;
     check('page', '自测页画出 15 道题', qCount === 15, `${qCount} 道`);
     const stText = String(st ?? '');
